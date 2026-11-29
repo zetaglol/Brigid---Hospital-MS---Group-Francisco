@@ -1,51 +1,45 @@
-# BRIGID - Hospital Management System by Group Francisco
+# BRIGID — Hospital Management System (Group Francisco)
 
-Hospital management system for one hospital, staff only. 7 modules, 38 FRs, uses Google Calendar for
-appointments and PayPal Sandbox for payments. Full details are in our SRS
+Staff-only hospital management system covering 7 modules and 38 functional requirements (see our SRS for the full specs). Uses Google Calendar for appointment scheduling and PayPal Sandbox for payments.
 
-**Stack:** HTML, Tailwind CSS, vanilla JS · PHP 8.1+ (no framework) · MySQL on XAMPP · Postman
+**Tech stack:** HTML, Tailwind CSS, vanilla JS, PHP 8.1+ (no framework), MySQL (XAMPP), Postman
 
-## Setup
+## Local Setup
 
-1. **Clone it into htdocs.** ex. `C:\xampp\htdocs\Brigid`. Folder name doesnt matter, links are relative
-2. **Start XAMPP.** Turn on **Apache** and **MySQL** in the Control Panel
-3. **Import the database.** Go to <http://localhost/phpmyadmin> > **Import**, import `database/brigid_db.sql`
-   first then `database/seed_dev_passwords.sql`.
-   If you need to re-import, drop the old `brigid_db` first (Operations > Drop the database)
-4. **Make your `.env`.** Copy `.env.example` and rename the copy to `.env` (same folder).
-   If your MySQL is still the default (root, no password) you dont need to change anything yet.
-   Google and PayPal keys, check PM/GC
-5. **Check if it works.** Open <http://localhost/Brigid/>, every row should say OK, found or connected.
-   You can also open <http://localhost/Brigid/api/v1/health>
-6. **Postman.** Test cases are in `docs/API-TESTS.md`, Sebastian makes the shared collection from that
+1. Clone the repo into your XAMPP `htdocs` folder (e.g., `C:\xampp\htdocs\Brigid`). You can name the folder whatever you want since paths are relative.
+2. Open the XAMPP Control Panel and start **Apache** and **MySQL**.
+3. Open `http://localhost/phpmyadmin`, go to **Import**, and run `database/brigid_db.sql` first, followed by `database/seed_dev_passwords.sql`.
+   - If you need to do a fresh re-import later, drop the existing `brigid_db` first (*Operations -> Drop the database*).
+4. Copy `.env.example` and rename it to `.env` in the project root. If you're using XAMPP's default MySQL setup (`root` with no password), you don't need to touch the DB settings. Check our GC or PM for the Google and PayPal API keys.
+5. Visit `http://localhost/Brigid/` to verify everything is wired up—all status checks should show OK/connected. You can also hit `http://localhost/Brigid/api/v1/health` directly.
+6. For API testing, all test cases are documented in `docs/API-TESTS.md`. Sebastian maintains the shared Postman collection based on that file.
 
-**Sample logins** (password is `Brigid@2026` for all, test data only):
+### Dev Accounts
+
+Password for all test accounts is `Brigid@2026`.
 
 | Email | Role |
 | --- | --- |
-| jed@gmail.com | admin |
-| shanley@gmail.com | front_desk |
-| reyes@gmail.com | doctor |
-| ezekiel@gmail.com | general_staff |
-| vincent@gmail.com | pharmacist |
-| jiro@gmail.com | cashier |
+| `jed@gmail.com` | admin |
+| `shanley@gmail.com` | front_desk |
+| `reyes@gmail.com` | doctor |
+| `ezekiel@gmail.com` | general_staff |
+| `vincent@gmail.com` | pharmacist |
+| `jiro@gmail.com` | cashier |
 
-## Folders
+## Project Structure
 
-```
-api/
-  index.php        all /api/v1/... requests go here
-  lib/             shared stuff: env, db, response, request, auth, ratelimit, router, paypal
-  routes/          1 file per module -- only add endpoints in YOUR module's file
-database/          brigid_db.sql (Ronel), seed_dev_passwords.sql
-public/            front end (Jed and Vincent)
-docs/              API-TESTS.md, Postman test cases for QA (Sebastian)
-.env.example       copy this to .env, all keys say SECRET CODE here
-```
+- `api/index.php` — entry point for all `/api/v1/...` requests
+- `api/lib/` — shared utilities (env, db, request/response, auth, rate limiting, router, PayPal)
+- `api/routes/` — one route file per module (stick to your assigned module's file)
+- `database/` — schema (`brigid_db.sql`, maintained by Ronel) and dev seed data
+- `public/` — frontend pages and assets (Jed & Vincent)
+- `docs/` — `API-TESTS.md` and QA references (Sebastian)
+- `.env.example` — environment variable template
 
-## Writing an endpoint
+## Adding an Endpoint
 
-Open your module's file in `api/routes/`, the endpoints you need to make (from SRS 7.3) are listed on top. Example:
+Open your module's file inside `api/routes/`. The endpoints you need to build (from SRS 7.3) are listed in the comments at the top.
 
 ```php
 $router->get('/patients/{id}', function (Request $req) {
@@ -54,35 +48,31 @@ $router->get('/patients/{id}', function (Request $req) {
 }, roles: ['front_desk', 'doctor', 'cashier']);
 ```
 
-The router already checks login (401), role (403) and rate limit (429) before your function runs,
-so you only write the actual module stuff.
+Auth (`401`), role checks (`403`), and rate limiting (`429`) are already handled by the router before your handler runs, so just focus on the module logic.
 
-- **Return something** and it gets sent as `{"data": ...}` with 200. For 201 use `Response::created($data)`
-- **Throw `ApiError`** when something's wrong, ex. `ApiError::notFound()`, `ApiError::conflict('...')`,
-  `ApiError::validation(['email' => 'is required'])`. It comes out in the SRS format
-  `{"error":{"code":"NOT_FOUND","message":"Patient not found."}}`
-- **Getting input:** `$req->id()`, `$req->param('orderId')`, `$req->query('search')`,
-  `$req->input('first_name')`, `$req->require(['first_name', 'last_name'])`
-- **Who's logged in:** `$req->user` has `id`, `full_name`, `email`, `role`, and `doctor_id` or
-  `staff_profile_id` if they have one
-- **Database:** `DB::one`, `DB::all`, `DB::run`, `DB::insert`. Always use `?` placeholders (NFR-08).
-  If one action saves to more than 1 table, wrap it in `DB::transaction(function () { ... })`
-- **Payment endpoints** need `bucket: 'payment'` (10 requests/min instead of 120)
+A few things to keep in mind:
+- Returning a value sends a `200` response wrapped as `{"data": ...}`. For `201`, return `Response::created($data)`.
+- For errors, throw `ApiError`—for example `ApiError::notFound()`, `ApiError::conflict('...')`, or `ApiError::validation(['email' => 'is required'])`. It automatically formats the response to match the SRS (`{"error":{"code":"NOT_FOUND","message":"Patient not found."}}`).
+- Read input using `$req->id()`, `$req->param('orderId')`, `$req->query('search')`, `$req->input('first_name')`, or `$req->require(['first_name', 'last_name'])`. - The logged-in user is available in `$req->user` (`id`, `full_name`, `email`, `role`, plus `doctor_id` or `staff_profile_id` if applicable).
+- Use `DB::one`, `DB::all`, `DB::run`, and `DB::insert` with `?` placeholders for all queries (NFR-08). If an action writes to more than one table, wrap it in `DB::transaction(function () { ... })`.
+- Payment routes should pass `bucket: 'payment'` so they're rate-limited to 10 req/min instead of the default 120.
 
-| Status | Code | When |
+### Error Codes
+
+| Status | Code | Meaning |
 | --- | --- | --- |
-| 400 | VALIDATION_ERROR, INVALID_JSON, INVALID_ID | Bad input |
-| 401 | UNAUTHENTICATED, INVALID_CREDENTIALS | Not logged in or wrong login |
-| 403 | FORBIDDEN, ACCOUNT_INACTIVE | Wrong role or deactivated account |
-| 404 | NOT_FOUND | Endpoint or record doesnt exist |
-| 405 | METHOD_NOT_ALLOWED | Wrong method (GET/POST etc.) |
-| 409 | CONFLICT | Duplicate, or other records still use it |
-| 429 | RATE_LIMITED | Too many requests this minute, check Retry-After |
-| 500 | INTERNAL_ERROR, DATABASE_ERROR, PAYPAL_ERROR, PAYPAL_NOT_CONFIGURED | Server side problem (details only show if APP_DEBUG=true) |
+| 400 | `VALIDATION_ERROR`, `INVALID_JSON`, `INVALID_ID` | Bad or missing input |
+| 401 | `UNAUTHENTICATED`, `INVALID_CREDENTIALS` | Not logged in or wrong credentials |
+| 403 | `FORBIDDEN`, `ACCOUNT_INACTIVE` | Insufficient role or deactivated account |
+| 404 | `NOT_FOUND` | Route or record doesn't exist |
+| 405 | `METHOD_NOT_ALLOWED` | Wrong HTTP method |
+| 409 | `CONFLICT` | Duplicate entry or record is still referenced |
+| 429 | `RATE_LIMITED` | Rate limit hit (check `Retry-After` header) |
+| 500 | `INTERNAL_ERROR`, `DATABASE_ERROR`, `PAYPAL_ERROR`, `PAYPAL_NOT_CONFIGURED` | Server error (details only shown when `APP_DEBUG=true`) |
 
-## Team rules
+## Git & Team Workflow
 
-- `main` only changes thru pull requests. Ezekiel checks API code, Jed checks screens
-- 1 branch per feature ex. `feat/patients-api`, `feat/booking-screen`
-- Commit messages start with the FR ex. `FR-03: register patient`
-- Never commit `.env`. Keys are sent privately, not in the gc
+- No direct pushes to `main`—everything goes through pull requests. Ezekiel reviews API PRs, Jed reviews frontend screens.
+- Use one branch per feature (e.g., `feat/patients-api`, `feat/booking-screen`).
+- Start commit messages with the FR number (e.g., `FR-03: register patient`).
+- Never commit your `.env` file.
