@@ -1,0 +1,21 @@
+# sikretong malupet
+.env
+.env.*
+!.env.example
+
+/tools/
+*.log
+/storage/
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# Test ignore
+TEST.md
+TEST2.md
+README.md
+
+# Postman app stuff
+.postman/

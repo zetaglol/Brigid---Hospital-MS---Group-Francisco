@@ -1,0 +1,24 @@
+# Apache rules for BRIGID
+
+Options -Indexes
+
+# Dont show .env, .git etc. even if mod_rewrite is off
+<FilesMatch "^\.">
+    Require all denied
+</FilesMatch>
+
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+
+    # Block hidden stuff and folders people shouldnt open
+    RewriteRule (^|/)\. - [F,L]
+    RewriteRule ^(database|postman|tools|api/lib|api/routes)(/|$) - [F,L]
+
+    # /api/v1/... goes to api/index.php
+    RewriteRule ^api/v1(/.*)?$ api/index.php [QSA,L]
+
+    # Redirect to public/ so ../api/v1 links work -- a plain rewrite broke them
+    # %1 is whatever the folder is named, so renaming Brigid is fine
+    RewriteCond %{REQUEST_URI} ^(.*/)$
+    RewriteRule ^$ %1public/ [R=302,L]
+</IfModule>
