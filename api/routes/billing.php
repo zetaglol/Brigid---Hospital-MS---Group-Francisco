@@ -123,3 +123,30 @@ function maskEmail($email)
     }
     return substr($email, 0, min(2, $at)) . '***' . substr($email, $at);
 }
+
+$router->post('/invoices/{id}/payments', function (Request $req) {
+    $id = $req->id();
+    return DB::transaction(function () use ($req, $id) {
+        $invoice = DB::one('SELECT total_amount, status, visit_id FROM invoices WHERE id = ? FOR UPDATE', [$id]);
+        if (!$invoice) {
+            throw ApiError::notFound('Invoice not found.');
+        }
+        if ($invoice['status'] !== 'unpaid') {
+            throw ApiError::conflict('Only unpaid invoices can accept a payment.');
+        }
+        $visit = DB::one('SELECT status FROM visits WHERE id = ?', [$invoice['visit_id']]);
+        if ($visit['status'] === 'open') {
+            throw ApiError::conflict('Close the visit before recording payment.');
+        }
+        if (DB::one("SELECT id FROM prescriptions WHERE visit_id = ? AND status = 'pending'", [$invoice['visit_id']])) {
+            throw ApiError::conflict('Dispense the pending prescriptions before recording payment.');
+        }
+        if (DB::one("SELECT id FROM payments WHERE invoice_id = ? AND status = 'created' AND method = 'paypal'", [$id])) {
+            throw ApiError::conflict('This invoice has an open PayPal order.');
+        }
+        DB::insert("INSERT INTO payments (invoice_id, received_by, method, amount, status)
+            VALUES (?, ?, 'cash', ?, 'completed')", [$id, $req->user['id'], $invoice['total_amount']]);
+        DB::run("UPDATE invoices SET status = 'paid', paid_at = NOW() WHERE id = ?", [$id]);
+        return ['id' => $id];
+    });
+}, roles: ['admin', 'cashier'], bucket: 'payment');

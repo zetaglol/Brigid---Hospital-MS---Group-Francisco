@@ -8,7 +8,12 @@
 // POST /api/v1/auth/login  {"email": "...", "password": "..."}
 $router->post('/auth/login', function (Request $req) {
     $req->require(['email', 'password']);
-    $user = Auth::login((string) $req->input('email'), (string) $req->input('password'));
+    $email = $req->input('email');
+    $password = $req->body['password'];
+    if (!is_string($email) || !is_string($password)) {
+        throw ApiError::validation(['credentials' => 'Enter an email and password.']);
+    }
+    $user = Auth::login($email, $password);
     return ['user' => $user];
 }, public: true);
 

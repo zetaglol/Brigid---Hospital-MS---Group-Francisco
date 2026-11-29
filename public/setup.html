@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BRIGID setup check</title>
+  <!-- Temp page only, si Jed/Vincent bahala dito -->
+  <style>
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center;
+           background: #1C1C1C; color: #F3E8C3; font-family: system-ui, Arial, sans-serif; }
+    main { width: min(560px, 90vw); }
+    h1 { margin: 0 0 4px; font-size: 28px; }
+    p { color: #CFC5A5; }
+    table { width: 100%; border-collapse: collapse; margin-top: 16px; }
+    td { padding: 10px 12px; border-top: 1px solid #3A3A3A; }
+    td:first-child { color: #CFC5A5; width: 45%; }
+    .bar { height: 6px; background: #A30000; margin-bottom: 24px; border-radius: 3px; }
+  </style>
+</head>
+<body>
+  <main>
+    <div class="bar"></div>
+    <h1>BRIGID</h1>
+    <p>Setup check. If every row says OK or found, your copy of BRIGID works.</p>
+    <table id="checks"><tr><td>API</td><td>checking…</td></tr></table>
+  </main>
+  <script>
+    const table = document.getElementById('checks');
+    const row = (label, value) => `<tr><td>${label}</td><td>${value}</td></tr>`;
+    fetch('../api/v1/health', { credentials: 'same-origin' })
+      .then(r => r.json().catch(() => {
+        // Not json, usually an Apache 404 (mod_rewrite/AllowOverride) or a PHP error
+        throw new Error(`got HTTP ${r.status} from ${r.url}, not JSON`);
+      }))
+      .then(body => {
+        if (body.error) {
+          table.innerHTML = row('API', 'reachable') + row('Problem', body.error.message);
+          return;
+        }
+        const d = body.data;
+        table.innerHTML = row('API', 'OK') + row('Database', d.database) + row('.env file', d.env_file)
+          + row('Google Calendar', d.google_calendar) + row('PayPal', d.paypal);
+      })
+      .catch(err => {
+        table.innerHTML = row('API', 'not reachable: is Apache running, and is the folder htdocs/Brigid?')
+          + row('Detail', err.message);
+      });
+  </script>
+</body>
+</html>

@@ -11,7 +11,7 @@ Staff-only hospital management system covering 7 modules and 38 functional requi
 3. Open `http://localhost/phpmyadmin`, go to **Import**, and run `database/brigid_db.sql` first, followed by `database/seed_dev_passwords.sql`.
    - If you need to do a fresh re-import later, drop the existing `brigid_db` first (*Operations -> Drop the database*).
 4. Copy `.env.example` and rename it to `.env` in the project root. If you're using XAMPP's default MySQL setup (`root` with no password), you don't need to touch the DB settings. Check our GC or PM for the Google and PayPal API keys.
-5. Visit `http://localhost/Brigid/` to verify everything is wired up—all status checks should show OK/connected. You can also hit `http://localhost/Brigid/api/v1/health` directly.
+5. Visit `http://localhost/Brigid/` and sign in with a BRIGID staff account. Use `http://localhost/Brigid/public/setup.html` or `http://localhost/Brigid/api/v1/health` for setup checks.
 6. For API testing, all test cases are documented in `docs/API-TESTS.md`. Sebastian maintains the shared Postman collection based on that file.
 
 ### Dev Accounts
@@ -28,6 +28,10 @@ Password for all test accounts is `Brigid@2026`.
 | `jiro@gmail.com` | cashier |
 
 ## Project Structure
+
+The staff workspace uses the migrated SIA frontend in `public/`. Apache serves the compiled CSS directly. To regenerate it after changing the frontend, run `npm ci` and `npm run build` from `public/`.
+
+Check-in opens the visit and creates its invoice. Close the visit and dispense any pending prescriptions before recording a cash payment. The workspace displays calendar sync status. Google Calendar sync and the PayPal checkout screen are outside the current workspace flow.
 
 - `api/index.php` — entry point for all `/api/v1/...` requests
 - `api/lib/` — shared utilities (env, db, request/response, auth, rate limiting, router, PayPal)

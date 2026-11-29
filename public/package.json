@@ -1,0 +1,1 @@
+{"name":"brigid-frontend","private":true,"scripts":{"build":"tailwindcss -i ./styles.css -o ./assets/site.css --minify"},"devDependencies":{"tailwindcss":"4.3.5","@tailwindcss/cli":"4.3.5"}}

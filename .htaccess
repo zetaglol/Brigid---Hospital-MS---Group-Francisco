@@ -13,6 +13,7 @@ Options -Indexes
     # Block hidden stuff and folders people shouldnt open
     RewriteRule (^|/)\. - [F,L]
     RewriteRule ^(database|postman|tools|api/lib|api/routes)(/|$) - [F,L]
+    RewriteRule ^public/node_modules(/|$) - [F,L]
 
     # /api/v1/... goes to api/index.php
     RewriteRule ^api/v1(/.*)?$ api/index.php [QSA,L]
