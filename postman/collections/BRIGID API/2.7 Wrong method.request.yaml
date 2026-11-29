@@ -1,0 +1,11 @@
+$kind: http-request
+description: ""
+url: "{{base_url}}/auth/me"
+method: DELETE
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Status is 405', () => pm.response.to.have.status(405));
+      pm.test('Has Allow header', () => pm.response.to.have.header('Allow'));
+    language: text/javascript
+order: 10000

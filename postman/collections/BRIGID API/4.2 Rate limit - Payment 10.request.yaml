@@ -1,0 +1,11 @@
+$kind: http-request
+description: "Runner: select only 4.0 + this, 11 iterations. Expect 10 x 404 then 429. Invoice 999 so no PayPal order is made."
+url: "{{base_url}}/invoices/999/paypal-orders"
+method: POST
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('404 or 429', () => pm.expect(pm.response.code).to.be.oneOf([404, 429]));
+      if (pm.response.code === 429) pm.test('Has Retry-After', () => pm.response.to.have.header('Retry-After'));
+    language: text/javascript
+order: 35000

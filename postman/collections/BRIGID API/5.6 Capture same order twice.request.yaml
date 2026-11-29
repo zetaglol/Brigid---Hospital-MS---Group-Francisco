@@ -1,0 +1,15 @@
+$kind: http-request
+description: "Skipped automatically if 5.5 did not capture."
+url: "{{base_url}}/paypal-orders/{{order_id}}/captures"
+method: POST
+scripts:
+  - type: beforeRequest
+    code: |-
+      if (pm.environment.get('paypal_captured') !== 'true') pm.execution.skipRequest();
+    language: text/javascript
+  - type: afterResponse
+    code: |-
+      pm.test('Status is 409', () => pm.response.to.have.status(409));
+      pm.test('Message is "This PayPal payment was already captured."', () => pm.expect(pm.response.json().error.message).to.eql('This PayPal payment was already captured.'));
+    language: text/javascript
+order: 27000

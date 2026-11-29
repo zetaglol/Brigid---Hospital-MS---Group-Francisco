@@ -1,0 +1,19 @@
+$kind: http-request
+description: "Invoice must be unpaid. If you get 409 already paid, re-import the database. The approve link is printed in the Console and saved as {{approve_url}}."
+url: "{{base_url}}/invoices/{{invoice_id}}/paypal-orders"
+method: POST
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.environment.set('paypal_captured', 'false');
+      pm.test('Status is 201', () => pm.response.to.have.status(201));
+      if (pm.response.code === 201) {
+          const d = pm.response.json().data;
+          pm.test('Has an order id', () => pm.expect(d.order_id).to.be.a('string'));
+          pm.test('Amount is the invoice total', () => pm.expect(d.amount).to.eql('500.00'));
+          pm.environment.set('order_id', d.order_id);
+          pm.environment.set('approve_url', d.approve_url);
+          console.log('Approve here: ' + d.approve_url);
+      }
+    language: text/javascript
+order: 24000

@@ -1,0 +1,11 @@
+$kind: http-request
+description: "Clears any old login cookie so the run always starts logged out."
+url: "{{base_url}}/auth/logout"
+method: POST
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Status is 200', () => pm.response.to.have.status(200));
+      pm.test('Logged out', () => pm.expect(pm.response.json().data.logged_out).to.eql(true));
+    language: text/javascript
+order: 1000

@@ -1,0 +1,21 @@
+$kind: collection
+scripts:
+  - type: http:afterResponse
+    code: "const body = pm.response.json();\r
+
+      if (pm.response.code >= 400) {\r
+
+      \    pm.test('Error uses the SRS format', () => {\r
+
+      \        pm.expect(body).to.have.property('error');\r
+
+      \        pm.expect(body.error).to.include.keys('code', 'message');\r
+
+      \    });\r
+
+      } else {\r
+
+      \    pm.test('Success is wrapped in data', () => pm.expect(body).to.have.property('data'));\r
+
+      }"
+    language: text/javascript

@@ -1,0 +1,21 @@
+name: BRIGID Local
+values:
+  - key: base_url
+    value: 'http://localhost/Brigid/api/v1'
+  - key: dev_password
+    value: Brigid@2026
+  - key: admin_email
+    value: jed@gmail.com
+  - key: cashier_email
+    value: jiro@gmail.com
+  - key: front_desk_email
+    value: shanley@gmail.com
+  - key: invoice_id
+    value: '1'
+  - key: order_id
+    value: ''
+  - key: approve_url
+    value: ''
+  - key: paypal_captured
+    value: 'false'
+color: 60

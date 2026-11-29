@@ -1,0 +1,12 @@
+$kind: http-request
+description: "1.1 Health, no login."
+url: "{{base_url}}/health"
+method: GET
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Status is 200', () => pm.response.to.have.status(200));
+      pm.test('Database connected', () => pm.expect(pm.response.json().data.database).to.eql('connected'));
+      pm.test('No keys in the response', () => pm.expect(pm.response.text()).to.not.match(/secret|token/i));
+    language: text/javascript
+order: 2000

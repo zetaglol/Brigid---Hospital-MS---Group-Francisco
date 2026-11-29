@@ -1,0 +1,13 @@
+$kind: http-request
+description: "PAYPAL_NOT_CONFIGURED means the PayPal keys in .env are missing."
+url: "{{base_url}}/paypal/test"
+method: GET
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Status is 200', () => pm.response.to.have.status(200));
+      const d = pm.response.json().data;
+      pm.test('PayPal connected', () => pm.expect(d.paypal).to.eql('connected'));
+      pm.test('Sandbox mode', () => pm.expect(d.mode).to.eql('sandbox'));
+    language: text/javascript
+order: 21000

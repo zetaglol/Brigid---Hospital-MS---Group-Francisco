@@ -1,0 +1,20 @@
+$kind: http-request
+description: "5.4 first: open {{approve_url}} in a browser, log in as the sandbox buyer and pay. Then send this."
+url: "{{base_url}}/paypal-orders/{{order_id}}/captures"
+method: POST
+scripts:
+  - type: afterResponse
+    code: |-
+      const body = pm.response.json();
+      if (pm.response.code === 409 && /not approved/i.test(body.error.message)) {
+          // Ran without approving in the browser (5.4), so skip instead of failing
+          pm.test.skip('Capture (open approve_url and pay as the sandbox buyer first)', () => {});
+      } else {
+          pm.test('Status is 200', () => pm.response.to.have.status(200));
+          const d = body.data;
+          pm.test('Invoice is paid', () => pm.expect(d.invoice.status).to.eql('paid'));
+          pm.test('Payer email is masked', () => pm.expect(d.payer).to.include('***'));
+          if (pm.response.code === 200) pm.environment.set('paypal_captured', 'true');
+      }
+    language: text/javascript
+order: 26000

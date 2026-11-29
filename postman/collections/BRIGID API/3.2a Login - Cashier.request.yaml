@@ -1,0 +1,15 @@
+$kind: http-request
+description: ""
+url: "{{base_url}}/auth/login"
+method: POST
+body:
+  type: json
+  content: "{ \"email\": \"{{cashier_email}}\", \"password\": \"{{dev_password}}\" }"
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Status is 200', () => pm.response.to.have.status(200));
+      pm.test('Role is cashier', () => pm.expect(pm.response.json().data.user.role).to.eql('cashier'));
+      pm.test('No password hash', () => pm.expect(pm.response.text()).to.not.include('password_hash'));
+    language: text/javascript
+order: 17000
