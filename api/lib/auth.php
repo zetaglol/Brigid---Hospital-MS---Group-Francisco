@@ -58,7 +58,7 @@ class Auth
     }
 
     // Logged in user or null. Loaded from db every request so deactivated accounts get kicked right away
-    public static function user()
+    public static function user($recordActivity = true)
     {
         if (self::$checked) {
             return self::$user;
@@ -74,7 +74,9 @@ class Auth
             self::logout();
             return null;
         }
-        $_SESSION['last_seen'] = time();
+        if ($recordActivity) {
+            $_SESSION['last_seen'] = time();
+        }
 
         $row = DB::one('SELECT id, full_name, email, role, is_active FROM users WHERE id = ?', [$_SESSION['user_id']]);
         if (!$row || $row['is_active'] != 1) {

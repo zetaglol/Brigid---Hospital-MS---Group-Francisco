@@ -1,6 +1,6 @@
 # BRIGID — Hospital Management System (Group Francisco)
 
-Staff-only hospital management system covering 7 modules and 38 functional requirements (see our SRS for the full specs). Uses Google Calendar for appointment scheduling and PayPal Sandbox for payments.
+BRIGID is a staff-only hospital management system with role-based workspaces, Google Calendar for appointments, and PayPal Sandbox for payments. The Group Francisco SRS lists the full requirements.
 
 **Tech stack:** HTML, Tailwind CSS, vanilla JS, PHP 8.1+ (no framework), MySQL (XAMPP), Postman
 
@@ -9,7 +9,7 @@ Staff-only hospital management system covering 7 modules and 38 functional requi
 1. Clone the repo into your XAMPP `htdocs` folder (e.g., `C:\xampp\htdocs\Brigid`). You can name the folder whatever you want since paths are relative.
 2. Open the XAMPP Control Panel and start **Apache** and **MySQL**.
 3. Open `http://localhost/phpmyadmin`, go to **Import**, and run `database/brigid_db.sql` first, followed by `database/seed_dev_passwords.sql`.
-   - If you need to do a fresh re-import later, drop the existing `brigid_db` first (*Operations -> Drop the database*).
+   - For an existing BRIGID database, back it up and import `database/migrate_srs.sql` to add the new fields and initialize yearly counters from existing records.
 4. Copy `.env.example` and rename it to `.env` in the project root. If you're using XAMPP's default MySQL setup (`root` with no password), you don't need to touch the DB settings. Check our GC or PM for the Google and PayPal API keys.
 5. Visit `http://localhost/Brigid/` and sign in with a BRIGID staff account. Use `http://localhost/Brigid/public/setup.html` or `http://localhost/Brigid/api/v1/health` for setup checks.
 6. For API testing, all test cases are documented in `docs/API-TESTS.md`. Sebastian maintains the shared Postman collection based on that file.
@@ -31,7 +31,15 @@ Password for all test accounts is `Brigid@2026`.
 
 The staff workspace uses the migrated SIA frontend in `public/`. Apache serves the compiled CSS directly. To regenerate it after changing the frontend, run `npm ci` and `npm run build` from `public/`.
 
-Check-in opens the visit and creates its invoice. Close the visit and dispense any pending prescriptions before recording a cash payment. The workspace displays calendar sync status. Google Calendar sync and the PayPal checkout screen are outside the current workspace flow.
+Front Desk check-in opens a visit and its invoice. The doctor records the diagnosis and any prescription items before closing the visit. Pharmacy dispenses pending prescriptions before the cashier records cash or starts a PayPal Sandbox payment.
+
+Set each doctor's Google Calendar ID in **Doctors → Edit doctor**. The hospital OAuth token needs permission to edit events on that calendar. Appointments save as **Calendar pending** if Google is unavailable. Front Desk and Admin can retry from the appointment list. Calendar sync and invites should be tested with a dedicated calendar and test guest addresses.
+
+For PayPal Sandbox, the cashier opens the approval link in a separate tab, approves with a sandbox buyer account, then returns to BRIGID to capture and print the receipt. Set `PAYPAL_RETURN_URL` to the full URL of `public/paypal-return.html` when workstations use a LAN address. After a PayPal outage, cash is available whenever BRIGID can rule out an earlier capture.
+
+Export the database from phpMyAdmin daily as specified in NFR-12.
+
+Schedules use Sunday `0` through Saturday `6`. Shift reports use Manila time and the default windows Day 06:00–14:00, Evening 14:00–22:00, and Night 22:00–06:00 the following day.
 
 - `api/index.php` — entry point for all `/api/v1/...` requests
 - `api/lib/` — shared utilities (env, db, request/response, auth, rate limiting, router, PayPal)

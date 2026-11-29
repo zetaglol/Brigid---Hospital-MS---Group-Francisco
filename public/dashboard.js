@@ -5,13 +5,18 @@ function renderDashboard() {
     }).format(new Date(today));
 
     const appointments = data.appointments
-        .filter(appointment => appointment.date === today && appointment.status !== 'Cancelled')
+        .filter(appointment => appointment.date === today && !['Cancelled','No show'].includes(appointment.status))
         .sort((first, second) => first.time.localeCompare(second.time));
     const checkedIn = appointments.filter(appointment => appointment.status === 'Checked in').length;
     const doctorsOnDuty = data.doctors.filter(doctor => doctor.status === 'On duty').length;
     const unpaidInvoices = data.billing.filter(invoice => invoice.status === 'Unpaid').length;
 
-    const metrics = [
+    const metrics = role === 'Admin' ? [
+        { label: 'Appointments today', value: data.summary.appointments_today, icon: 'calendar', page: 'appointments' },
+        { label: 'Unpaid invoices', value: data.summary.unpaid_invoices, icon: 'clipboard' },
+        { label: 'Low-stock medicines', value: data.summary.low_stock_medicines, icon: 'pill' },
+        { label: 'Active alerts', value: data.summary.active_alerts, icon: 'bell', page: 'reports' },
+    ] : [
         { label: 'Appointments today', value: appointments.length, detail: `${checkedIn} checked in`, icon: 'calendar', page: 'appointments', color: 'bg-red-50 text-red-800' },
         { label: 'Registered patients', value: data.patients.length, detail: 'View patient directory', icon: 'users', page: 'patients', color: 'bg-orange-50 text-orange-800' },
         { label: 'Doctors on duty', value: doctorsOnDuty, detail: `Of ${data.doctors.length} registered doctors`, icon: 'activity', page: 'doctors', color: 'bg-sky-50 text-sky-800' },
@@ -42,13 +47,13 @@ function renderDashboard() {
         </section>
 
         <section aria-label="Hospital activity" class="my-6 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            ${metrics.filter(metric => canOpen(metric.page)).map(metric => `
-                <button type="button" data-page="${metric.page}" class="panel group min-w-0 p-5 text-left transition hover:border-[#BF0000]">
-                    <span class="grid h-10 w-10 place-items-center rounded-xl ${metric.color}">${icon(metric.icon)}</span>
+            ${metrics.filter(metric => !metric.page || canOpen(metric.page)).map(metric => `
+                <${metric.page ? 'button type="button" data-page="'+metric.page+'"' : 'div'} class="panel group min-w-0 p-5 text-left">
+                    <span class="grid h-10 w-10 place-items-center rounded-xl ${metric.color || 'bg-red-50 text-red-800'}">${icon(metric.icon)}</span>
                     <span class="muted mt-4 block text-sm font-medium">${metric.label}</span>
                     <span class="ink mt-1 block text-3xl font-semibold tracking-tight">${metric.value}</span>
-                    <span class="muted mt-2 block text-sm">${metric.detail}</span>
-                </button>
+                    ${metric.detail ? `<span class="muted mt-2 block text-sm">${metric.detail}</span>` : ''}
+                </${metric.page ? 'button' : 'div'}>
             `).join('')}
         </section>
 

@@ -28,23 +28,77 @@ function workspaceAlertAccess(string $alias = 'a'): string
 }
 
 $router->post('/alerts', function (Request $req) {
-    $title = $req->input('title');
-    $location = $req->input('location', '');
-    $priority = $req->input('priority');
-    if (!is_string($title) || $title === '' || mb_strlen($title) > 255) {
-        throw ApiError::validation(['title' => 'Enter an alert of up to 255 characters.']);
+    $type = workspaceChoice($req, 'alert_type', ['emergency', 'delivery']);
+    $room = workspaceText($req, 'room', 40, $type === 'emergency');
+    $message = workspaceText($req, 'message', 255, $type === 'delivery');
+    $code = $type === 'emergency' ? workspaceText($req, 'code', 30) : null;
+    $patient = $type === 'emergency' && $req->input('patient_id') !== null && $req->input('patient_id') !== ''
+        ? workspaceInt($req, 'patient_id', 1, 4294967295) : null;
+    $departments = [];
+    if ($type === 'delivery') {
+        if (!in_array($req->role(), ['pharmacist', 'admin'], true)) {
+            throw ApiError::forbidden('Only pharmacists and admins may send delivery notices.');
+        }
+        $departments = $req->input('department_ids');
+        if (!is_array($departments) || !array_is_list($departments) || !$departments || count($departments) > 100) {
+            throw ApiError::validation(['department_ids' => 'Choose one or more departments.']);
+        }
+        foreach ($departments as &$department) {
+            $department = filter_var($department, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+            if (!$department || !DB::one('SELECT id FROM departments WHERE id = ?', [$department])) {
+                throw ApiError::validation(['department_ids' => 'Choose existing departments.']);
+            }
+        }
+        unset($department);
     }
-    if (!is_string($location) || mb_strlen($location) > 40) {
-        throw ApiError::validation(['location' => 'Use up to 40 characters.']);
+    if ($patient !== null && !DB::one('SELECT id FROM patients WHERE id = ?', [$patient])) {
+        throw ApiError::notFound('Patient not found.');
     }
-    if (!is_string($priority) || !in_array(strtolower($priority), ['emergency', 'delivery', 'notice'], true)) {
-        throw ApiError::validation(['priority' => 'Choose an alert type.']);
-    }
-    $id = DB::insert(
-        'INSERT INTO alerts (sent_by, alert_type, room, message) VALUES (?, ?, ?, ?)',
-        [$req->user['id'], strtolower($priority), $location === '' ? null : $location, $title]
-    );
+    $id = DB::transaction(function () use ($req, $patient, $type, $code, $room, $message, $departments) {
+        $id = DB::insert('INSERT INTO alerts (sent_by, patient_id, alert_type, code, room, message)
+            VALUES (?, ?, ?, ?, ?, ?)', [$req->user['id'], $patient, $type, $code, $room, $message]);
+        foreach (array_unique($departments) as $department) {
+            DB::insert('INSERT INTO alert_targets (alert_id, department_id) VALUES (?, ?)', [$id, $department]);
+        }
+        return $id;
+    });
     Response::created(['id' => $id]);
+});
+
+$router->get('/alerts', function (Request $req) {
+    $status = workspaceQueryChoice($req, 'status', ['active', 'resolved']);
+    $userId = $req->user['id'];
+    $admin = $req->role() === 'admin';
+    $args = [$userId, $status, $status];
+    if (!$admin) {
+        $args = array_merge($args, [$userId, $userId, $userId]);
+    }
+    $alerts = DB::all('SELECT a.*, mine.acknowledged_at FROM alerts a
+        LEFT JOIN alert_acknowledgements mine ON mine.alert_id = a.id AND mine.user_id = ?
+        WHERE (? IS NULL OR a.status = ?)' . ($admin ? '' : ' AND ' . workspaceAlertAccess()) .
+        ' ORDER BY a.created_at DESC, a.id DESC', $args);
+    foreach ($alerts as &$alert) {
+        if ((int) $alert['sent_by'] === (int) $userId || $admin) {
+            $alert['acknowledgements'] = DB::all('SELECT ack.user_id, u.full_name, ack.acknowledged_at
+                FROM alert_acknowledgements ack JOIN users u ON u.id = ack.user_id
+                WHERE ack.alert_id = ? ORDER BY ack.acknowledged_at, ack.id', [$alert['id']]);
+        }
+    }
+    return $alerts;
+});
+
+$router->patch('/alerts/{id}', function (Request $req) {
+    $id = $req->id();
+    workspaceChoice($req, 'status', ['resolved']);
+    $alert = DB::one('SELECT sent_by FROM alerts WHERE id = ?', [$id]);
+    if (!$alert) {
+        throw ApiError::notFound('Alert not found.');
+    }
+    if ($req->role() !== 'admin' && (int) $alert['sent_by'] !== (int) $req->user['id']) {
+        throw ApiError::forbidden();
+    }
+    DB::run("UPDATE alerts SET status = 'resolved', resolved_at = COALESCE(resolved_at, NOW()) WHERE id = ?", [$id]);
+    return ['id' => $id, 'status' => 'resolved'];
 });
 
 $router->post('/alerts/{id}/acknowledgements', function (Request $req) {
@@ -71,3 +125,31 @@ $router->post('/alerts/{id}/acknowledgements', function (Request $req) {
     });
 });
 
+$router->get('/dashboard', function (Request $req) {
+    return DB::one("SELECT
+        (SELECT COUNT(*) FROM appointments WHERE DATE(start_at) = CURRENT_DATE
+            AND status IN ('booked','checked_in','completed')) AS appointments_today,
+        (SELECT COUNT(*) FROM invoices WHERE status = 'unpaid') AS unpaid_invoices,
+        (SELECT COUNT(*) FROM (" . medicineStockQuery() . ") inventory
+            WHERE is_active = 1 AND stock < reorder_level) AS low_stock_medicines,
+        (SELECT COUNT(*) FROM alerts WHERE status = 'active') AS active_alerts");
+}, roles: ['admin']);
+
+$router->get('/reports/shift', function (Request $req) {
+    $date = workspaceQueryDate($req, 'date', date('Y-m-d'));
+    $shift = workspaceQueryChoice($req, 'shift', ['day', 'evening', 'night'], 'day');
+    $hours = ['day' => ['06:00:00', '14:00:00'], 'evening' => ['14:00:00', '22:00:00'],
+        'night' => ['22:00:00', '06:00:00']];
+    $start = $date . ' ' . $hours[$shift][0];
+    $endDate = $shift === 'night' ? date('Y-m-d', strtotime("$date +1 day")) : $date;
+    $end = $endDate . ' ' . $hours[$shift][1];
+    return [
+        'date' => $date, 'shift' => $shift, 'start_at' => $start, 'end_at' => $end,
+        'staff_on_duty' => DB::all('SELECT s.*, u.full_name, sp.position FROM shifts s
+            JOIN staff_profiles sp ON sp.id = s.staff_profile_id JOIN users u ON u.id = sp.user_id
+            WHERE s.clock_in < ? AND (s.clock_out IS NULL OR s.clock_out > ?) ORDER BY s.clock_in', [$end, $start]),
+        'tasks_done' => DB::all("SELECT * FROM tasks WHERE status = 'done' AND completed_at >= ?
+            AND completed_at < ? ORDER BY completed_at", [$start, $end]),
+        'alerts' => DB::all('SELECT * FROM alerts WHERE created_at >= ? AND created_at < ? ORDER BY created_at', [$start, $end]),
+    ];
+}, roles: ['admin']);

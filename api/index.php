@@ -11,6 +11,7 @@ require __DIR__ . '/lib/auth.php';
 require __DIR__ . '/lib/ratelimit.php';
 require __DIR__ . '/lib/router.php';
 require __DIR__ . '/lib/paypal.php';
+require __DIR__ . '/lib/gcal.php';
 
 Env::load(BRIGID_ROOT . '/.env');
 date_default_timezone_set(Env::get('APP_TIMEZONE', 'Asia/Manila'));

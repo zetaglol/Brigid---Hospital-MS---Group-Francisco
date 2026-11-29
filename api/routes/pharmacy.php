@@ -17,80 +17,107 @@
  * Roles in code: admin, front_desk, doctor, general_staff, pharmacist, cashier.
  */
 
-function workspacePharmacyBatch(Request $req): array
+function medicineValues(Request $req)
 {
-    return [
-        workspaceText($req, 'batch', 40),
-        workspaceInt($req, 'stock', 0, 2147483647),
-        workspaceDate($req, 'expiry'),
-    ];
+    return [workspaceText($req, 'name', 100), workspaceText($req, 'dosage_form', 40),
+        workspaceText($req, 'strength', 40), workspacePrice($req, 'unit_price'),
+        workspaceInt($req, 'reorder_level', 0, 4294967295)];
 }
 
-$router->post('/medicine-batches', function (Request $req) {
-    [$batch, $stock, $expiry] = workspacePharmacyBatch($req);
-    $medicineId = $req->input('medicineId');
-    if ($medicineId !== null && $medicineId !== '') {
-        $medicineId = workspaceInt($req, 'medicineId', 1, 4294967295);
-        $medicine = null;
-    } else {
-        $name = workspaceText($req, 'name', 100);
-        $dosageForm = workspaceText($req, 'dosageForm', 40);
-        $strength = workspaceText($req, 'strength', 40);
-        $unitPrice = $req->input('unitPrice');
-        if ((!is_string($unitPrice) && !is_int($unitPrice) && !is_float($unitPrice)) ||
-            !preg_match('/^\d{1,8}(?:\.\d{1,2})?$/D', (string) $unitPrice)) {
-            throw ApiError::validation(['unitPrice' => 'Enter a price with at most two decimal places.']);
-        }
-        $reorderLevel = workspaceInt($req, 'reorderLevel', 0, 4294967295);
-        $medicine = [$name, $dosageForm, $strength, $unitPrice, $reorderLevel];
-    }
-    $id = DB::transaction(function () use ($req, $medicine, $medicineId, $batch, $stock, $expiry) {
-        if ($medicine !== null) {
-            $medicineId = DB::insert(
-                'INSERT INTO medicines (name, dosage_form, strength, unit_price, reorder_level) VALUES (?, ?, ?, ?, ?)',
-                $medicine
-            );
-        } elseif (!DB::one('SELECT id FROM medicines WHERE id = ? AND is_active = 1', [$medicineId])) {
-            throw ApiError::validation(['medicineId' => 'Choose an active medicine.']);
-        }
-        $id = DB::insert(
-            'INSERT INTO medicine_batches (medicine_id, batch_no, qty_on_hand, expiry_date, received_at)
-             VALUES (?, ?, ?, ?, CURRENT_DATE)',
-            [$medicineId, $batch, $stock, $expiry]
-        );
-        if ($stock > 0) {
-            DB::insert(
-                "INSERT INTO stock_movements (batch_id, user_id, change_qty, reason) VALUES (?, ?, ?, 'delivery')",
-                [$id, $req->user['id'], $stock]
-            );
-        }
-        return $id;
-    });
-    Response::created(['id' => $id]);
-}, roles: ['admin', 'pharmacist']);
+function medicineStockQuery()
+{
+    return 'SELECT m.*, COALESCE(s.stock, 0) AS stock FROM medicines m
+        LEFT JOIN (SELECT medicine_id, SUM(qty_on_hand) AS stock FROM medicine_batches
+            WHERE expiry_date >= CURRENT_DATE GROUP BY medicine_id) s ON s.medicine_id = m.id';
+}
 
-$router->patch('/medicine-batches/{id}', function (Request $req) {
+$router->get('/medicines', function (Request $req) {
+    $low = workspaceQueryChoice($req, 'low_stock', ['0', '1'], '0');
+    return DB::all(medicineStockQuery() . " WHERE m.is_active = 1
+        AND (? = '0' OR COALESCE(s.stock, 0) < m.reorder_level) ORDER BY m.name, m.id", [$low]);
+}, roles: ['pharmacist', 'doctor']);
+
+$router->post('/medicines', function (Request $req) {
+    $req->body += ['reorder_level' => 0];
+    Response::created(['id' => DB::insert('INSERT INTO medicines (name, dosage_form, strength, unit_price, reorder_level)
+        VALUES (?, ?, ?, ?, ?)', medicineValues($req))]);
+}, roles: ['pharmacist']);
+
+$router->patch('/medicines/{id}', function (Request $req) {
     $id = $req->id();
-    [$batch, $stock, $expiry] = workspacePharmacyBatch($req);
-    return DB::transaction(function () use ($req, $id, $batch, $stock, $expiry) {
-        $current = DB::one('SELECT qty_on_hand FROM medicine_batches WHERE id = ? FOR UPDATE', [$id]);
-        if (!$current) {
-            throw ApiError::notFound('Medicine batch not found.');
+    return DB::transaction(function () use ($req, $id) {
+        $medicine = DB::one('SELECT * FROM medicines WHERE id = ? FOR UPDATE', [$id]);
+        if (!$medicine) {
+            throw ApiError::notFound('Medicine not found.');
         }
-        DB::run('UPDATE medicine_batches SET batch_no = ?, qty_on_hand = ?, expiry_date = ? WHERE id = ?',
-            [$batch, $stock, $expiry, $id]);
-        $difference = $stock - (int) $current['qty_on_hand'];
-        if ($difference !== 0) {
-            DB::insert(
-                "INSERT INTO stock_movements (batch_id, user_id, change_qty, reason) VALUES (?, ?, ?, 'correction')",
-                [$id, $req->user['id'], $difference]
-            );
+        $req->body += $medicine;
+        $active = $req->input('is_active');
+        if (!in_array($active, [true, false, 0, 1, '0', '1'], true)) {
+            throw ApiError::validation(['is_active' => 'Enter true or false.']);
         }
+        DB::run('UPDATE medicines SET name = ?, dosage_form = ?, strength = ?, unit_price = ?, reorder_level = ?,
+            is_active = ? WHERE id = ?', array_merge(medicineValues($req), [(int) $active, $id]));
         return ['id' => $id];
     });
-}, roles: ['admin', 'pharmacist']);
+}, roles: ['pharmacist']);
 
-$router->post('/prescriptions/{id}/dispense', function (Request $req) {
+$router->post('/medicines/{id}/stock-movements', function (Request $req) {
+    $medicine = $req->id();
+    $reason = workspaceChoice($req, 'reason', ['delivery', 'correction']);
+    $delta = workspaceInt($req, 'change_qty', $reason === 'delivery' ? 1 : -2147483647, 2147483647);
+    if ($delta === 0) {
+        throw ApiError::validation(['change_qty' => 'Enter a nonzero change in stock.']);
+    }
+    $result = DB::transaction(function () use ($req, $medicine, $reason, $delta) {
+        if (!DB::one('SELECT id FROM medicines WHERE id = ? AND is_active = 1 FOR UPDATE', [$medicine])) {
+            throw ApiError::notFound('Active medicine not found.');
+        }
+        if ($reason === 'delivery') {
+            $batch = DB::insert('INSERT INTO medicine_batches (medicine_id, batch_no, qty_on_hand, expiry_date, received_at)
+                VALUES (?, ?, ?, ?, CURRENT_DATE)', [$medicine, workspaceText($req, 'batch_no', 40), $delta,
+                workspaceDate($req, 'expiry_date')]);
+        } else {
+            $batch = workspaceInt($req, 'batch_id', 1, 4294967295);
+            $row = DB::one('SELECT qty_on_hand FROM medicine_batches WHERE id = ? AND medicine_id = ? FOR UPDATE',
+                [$batch, $medicine]);
+            if (!$row) {
+                throw ApiError::notFound('Batch not found for this medicine.');
+            }
+            $quantity = $row['qty_on_hand'] + $delta;
+            if ($quantity < 0 || $quantity > 4294967295) {
+                throw ApiError::validation(['change_qty' => 'The resulting stock is out of range.']);
+            }
+            DB::run('UPDATE medicine_batches SET qty_on_hand = ? WHERE id = ?', [$quantity, $batch]);
+        }
+        $id = DB::insert('INSERT INTO stock_movements (batch_id, user_id, change_qty, reason) VALUES (?, ?, ?, ?)',
+            [$batch, $req->user['id'], $delta, $reason]);
+        return ['id' => $id, 'batch_id' => $batch];
+    });
+    Response::created($result);
+}, roles: ['pharmacist']);
+
+$router->get('/medicine-batches', function (Request $req) {
+    $days = workspaceQueryInt($req, 'expiring_within', 0, 3650);
+    $end = $days === null ? null : date('Y-m-d', strtotime("+$days days"));
+    return DB::all('SELECT b.*, m.name AS medicine FROM medicine_batches b JOIN medicines m ON m.id = b.medicine_id
+        WHERE m.is_active = 1 AND (? IS NULL OR (b.qty_on_hand > 0 AND b.expiry_date BETWEEN CURRENT_DATE AND ?))
+        ORDER BY b.expiry_date, b.id', [$end, $end]);
+}, roles: ['pharmacist']);
+
+$router->get('/prescriptions', function (Request $req) {
+    $status = workspaceQueryChoice($req, 'status', ['pending', 'dispensed', 'cancelled']);
+    $rows = DB::all("SELECT r.*, CONCAT_WS(' ', p.first_name, p.last_name) AS patient
+        FROM prescriptions r JOIN visits v ON v.id = r.visit_id JOIN patients p ON p.id = v.patient_id
+        WHERE (? IS NULL OR r.status = ?) ORDER BY r.created_at DESC, r.id DESC", [$status, $status]);
+    foreach ($rows as &$row) {
+        $row['items'] = DB::all('SELECT i.*, m.name AS medicine FROM prescription_items i
+            JOIN medicines m ON m.id = i.medicine_id WHERE i.prescription_id = ? ORDER BY i.id', [$row['id']]);
+    }
+    return $rows;
+}, roles: ['pharmacist']);
+
+$router->patch('/prescriptions/{id}/status', function (Request $req) {
+    workspaceChoice($req, 'status', ['dispensed']);
     $id = $req->id();
     $userId = $req->user['id'];
     return DB::transaction(function () use ($id, $userId) {
@@ -108,10 +135,11 @@ $router->post('/prescriptions/{id}/dispense', function (Request $req) {
         if (!$invoice || $invoice['status'] !== 'unpaid') {
             throw ApiError::conflict('This visit needs an unpaid invoice before dispensing.');
         }
-        if (DB::one("SELECT id FROM payments WHERE invoice_id = ? AND method = 'paypal' AND status = 'created'",
+        if (DB::one("SELECT id FROM payments WHERE invoice_id = ? AND method = 'paypal' AND status = 'created' AND capture_attempted_at IS NOT NULL",
             [$invoice['id']])) {
             throw ApiError::conflict('This invoice has an open PayPal order.');
         }
+        DB::run("UPDATE payments SET status = 'failed' WHERE invoice_id = ? AND status = 'created'", [$invoice['id']]);
         $items = DB::all(
             'SELECT i.id, i.medicine_id, i.quantity, m.name, m.unit_price
              FROM prescription_items i JOIN medicines m ON m.id = i.medicine_id
@@ -167,5 +195,4 @@ $router->post('/prescriptions/{id}/dispense', function (Request $req) {
         );
         return ['id' => $id];
     });
-}, roles: ['admin', 'pharmacist']);
-
+}, roles: ['pharmacist']);

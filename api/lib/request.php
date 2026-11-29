@@ -46,7 +46,11 @@ class Request
 
     public function query($name, $default = null)
     {
-        return isset($_GET[$name]) ? trim($_GET[$name]) : $default;
+        $value = $_GET[$name] ?? $default;
+        if ($value !== null && !is_string($value)) {
+            throw ApiError::validation([$name => 'Enter a single value.']);
+        }
+        return $value === null ? null : trim($value);
     }
 
     public function input($name, $default = null)

@@ -14,7 +14,8 @@ For Sebastian (QA). Each test has the method, URL, body, expected status and a t
    | `admin_email` | `jed@gmail.com` |
    | `cashier_email` | `jiro@gmail.com` |
    | `front_desk_email` | `shanley@gmail.com` |
-   | `invoice_id` | `1` (seed invoice, 500.00) |
+   | `invoice_id` | ID of a test invoice with a closed visit and no pending prescriptions |
+   | `invoice_total` | Total of that invoice in decimal format (for example, `500.00`) |
    | `order_id` | leave blank, 5.2 fills this |
 
 2. Login uses a cookie (`BRIGIDSESSID`). Postman saves cookies for `localhost` on its own so every request
@@ -193,13 +194,16 @@ Login as admin. `GET {{base_url}}/paypal/test`, expect **200** `{"paypal":"conne
 No money moves. If you get `PAYPAL_NOT_CONFIGURED` the keys in `.env` are missing
 
 ### 5.2 Start a PayPal payment (cashier)
+
+Use a disposable unpaid test invoice. If using the seeded invoice, close its visit and dispense its pending prescription first, then read its updated total from `GET /invoices/{id}`.
+
 Login as cashier. `POST {{base_url}}/invoices/{{invoice_id}}/paypal-orders`, no body. Expect **201**
 
 ```js
 pm.test('Status is 201', () => pm.response.to.have.status(201));
 const d = pm.response.json().data;
 pm.test('Has an order id', () => pm.expect(d.order_id).to.be.a('string'));
-pm.test('Amount is the invoice total', () => pm.expect(d.amount).to.eql('500.00'));
+pm.test('Amount is the invoice total', () => pm.expect(d.amount).to.eql(pm.environment.get('invoice_total')));
 pm.environment.set('order_id', d.order_id);
 console.log('Approve here: ' + d.approve_url);
 ```
@@ -245,3 +249,23 @@ Run 5.2 again. Expect **409** "This invoice is already paid."
 
 Once a module's endpoints are done (list is on top of each `api/routes/*.php` file), add a section here with
 the normal case (200/201), missing field (400), wrong role (403), not found (404) and duplicate (409) if it applies
+
+## 6. Cross-module acceptance checks
+
+Use a disposable test database and test-only Calendar guests. Reset the session between role changes.
+
+| Role | Check | Expected |
+| --- | --- | --- |
+| Admin | `GET /users`, create and deactivate a disposable account | The password hash is absent. The deactivated account receives 403 at login. |
+| Front Desk | Register a patient, search by name and number, archive and restore via `PATCH /patients/{id}` | A new `P-YYYY-NNNNN` is assigned. Archive and restore preserve the same record. |
+| Front Desk | Load `GET /doctors/{id}/slots?date=YYYY-MM-DD`, book a free slot, then try to book the same slot again | The first request creates an appointment. A conflict returns 409. A time outside the schedule returns 400. |
+| Front Desk | Cancel a booked appointment without a reason, then with a reason | The first request returns 400. The second saves the reason and frees the slot. |
+| Front Desk | Send `POST /visits` twice for the same booked appointment | Both responses identify the same visit and consultation invoice. |
+| Doctor | Write a prescription with two items and close the visit with diagnosis | The diagnosis appears in patient history and Pharmacy sees both items. |
+| General Staff | Clock in, change availability, update an assigned task through all three statuses, clock out | The current shift and task status are saved. Another staff member's task is inaccessible. |
+| Pharmacist | Deliver a batch, correct stock, then dispense through `PATCH /prescriptions/{id}/status` | Stock movements are recorded. Dispensing uses the earliest unexpired batch and adds invoice lines once. |
+| Cashier | Add a lab charge, record cash, and open the receipt | The invoice becomes paid. The receipt includes the charges and total. Repeating payment returns 409. |
+| Front Desk and another role | Send an emergency alert, allow the other browser session to acknowledge, and resolve as sender | The banner appears within 5 seconds. The sender sees who acknowledged and when. |
+| Admin | Open dashboard and request a duty roster and shift report | Dashboard shows all four SRS counts. Roster groups staff by position. The shift report includes attendance, completed tasks and alerts. |
+
+For Google Calendar, repeat booking, rescheduling and cancellation on a dedicated test calendar. Check the event title, guest, Manila times and removal. With Google credentials unavailable, booking should still succeed and the appointment should show **Calendar pending**. Restore credentials and retry using `POST /appointments/{id}/calendar-syncs`.

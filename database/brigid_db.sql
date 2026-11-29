@@ -1,6 +1,13 @@
 CREATE DATABASE brigid_db CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 USE brigid_db;
 
+CREATE TABLE IF NOT EXISTS record_sequences (
+  prefix VARCHAR(3) NOT NULL,
+  sequence_year SMALLINT UNSIGNED NOT NULL,
+  last_number INT UNSIGNED NOT NULL,
+  PRIMARY KEY (prefix, sequence_year)
+) ENGINE=InnoDB;
+
 SET FOREIGN_KEY_CHECKS = 0;
 
 -- 01. users  (Accounts)
@@ -65,7 +72,7 @@ CREATE TABLE doctors (
 CREATE TABLE doctor_schedules (
   id INT UNSIGNED NOT NULL PRIMARY KEY AUTO_INCREMENT,
   doctor_id INT UNSIGNED NOT NULL,
-  day_of_week TINYINT UNSIGNED NOT NULL,
+  day_of_week TINYINT UNSIGNED NOT NULL COMMENT '0 = Sunday, 6 = Saturday',
   start_time TIME NOT NULL,
   end_time TIME NOT NULL,
   slot_minutes SMALLINT UNSIGNED NOT NULL DEFAULT 30,
@@ -221,6 +228,7 @@ CREATE TABLE payments (
   amount DECIMAL(10,2) NOT NULL,
   status ENUM('created','completed','failed','refunded') NOT NULL DEFAULT 'created',
   paypal_order_id VARCHAR(64) NULL DEFAULT NULL,
+  capture_attempted_at DATETIME NULL DEFAULT NULL,
   paypal_capture_id VARCHAR(64) NULL DEFAULT NULL,
   payer_masked VARCHAR(60) NULL DEFAULT NULL,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -261,6 +269,7 @@ CREATE TABLE tasks (
   location VARCHAR(80) NULL DEFAULT NULL,
   due_at DATETIME NULL DEFAULT NULL,
   status ENUM('pending','in_progress','done') NOT NULL DEFAULT 'pending',
+  completed_at DATETIME NULL DEFAULT NULL,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT fk_tasks_assigned_to FOREIGN KEY (assigned_to) REFERENCES staff_profiles (id) ON DELETE RESTRICT ON UPDATE CASCADE,
   CONSTRAINT fk_tasks_assigned_by FOREIGN KEY (assigned_by) REFERENCES users (id) ON DELETE RESTRICT ON UPDATE CASCADE
@@ -352,7 +361,7 @@ INSERT INTO users (full_name, email, password_hash, role) VALUES
   ('Sebastian Jiro', 'jiro@gmail.com', 'REPLACE_WITH_PASSWORD_HASH', 'cashier');
 
 INSERT INTO doctors (user_id, department_id, license_no, specialty, consultation_fee, duty_status, google_calendar_id) VALUES
-  (3, 1, 'PRC-0001234', 'General Medicine', 500.00, 'on_duty', 'sample-calendar-id@group.calendar.google.com');
+  (3, 1, 'PRC-0001234', 'General Medicine', 500.00, 'on_duty', NULL);
 
 INSERT INTO doctor_schedules (doctor_id, day_of_week, start_time, end_time, slot_minutes) VALUES
   (1, 1, '08:00:00', '12:00:00', 30),
@@ -368,7 +377,7 @@ INSERT INTO tasks (assigned_to, assigned_by, title, location, due_at, status) VA
   (1, 1, 'Restock gloves', 'Ward 2', '2026-11-25 10:00:00', 'pending');
 
 INSERT INTO patients (patient_no, first_name, last_name, birthdate, sex, contact_no, email, address, allergies, created_by) VALUES
-  ('P-2026-00001', 'Abby',  'Almadin', '1990-04-12', 'female', '09170000001', 'abby@gmail.com', 'Biñan, Laguna', 'Penicillin', 2),
+  ('P-2026-00001', 'Abby',  'Almadin', '1990-04-12', 'female', '09170000001', 'abby@example.test', 'Biñan, Laguna', 'Penicillin', 2),
   ('P-2026-00002', 'Lourd',   'Cruz',   '1985-09-30', 'male',   '09170000002', NULL, 'Santa Rosa, Laguna', NULL, 2);
 
 INSERT INTO appointments (appointment_no, patient_id, doctor_id, booked_by, start_at, end_at, status, google_event_id, calendar_sync) VALUES
@@ -420,3 +429,5 @@ INSERT INTO api_logs (provider, action, reference_id, http_status, success, erro
 
 INSERT INTO rate_limits (user_id, bucket, window_start, request_count) VALUES
   (6, 'general', '2026-11-25 09:00:00', 14);
+
+INSERT INTO record_sequences (prefix, sequence_year, last_number) VALUES ('P', 2026, 2), ('A', 2026, 2), ('INV', 2026, 1);

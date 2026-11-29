@@ -4,9 +4,6 @@
 
 function paypalBaseUrl()
 {
-    if (Env::get('PAYPAL_MODE', 'sandbox') == 'live') {
-        return 'https://api-m.paypal.com';
-    }
     return 'https://api-m.sandbox.paypal.com';
 }
 
@@ -29,7 +26,7 @@ function paypalToken()
     curl_setopt($ch, CURLOPT_USERPWD, Env::get('PAYPAL_CLIENT_ID') . ':' . Env::get('PAYPAL_CLIENT_SECRET'));
     curl_setopt($ch, CURLOPT_TIMEOUT, 10); // NFR-02
     $result = curl_exec($ch);
-    $status = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    $status = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
     $curlError = curl_error($ch);
     curl_close($ch);
 
@@ -45,16 +42,22 @@ function paypalToken()
 }
 
 // Returns [http status, json]. Status 0 means PayPal didnt answer
-function paypalRequest($method, $path, $body = null)
+function paypalRequest($method, $path, $body = null, $requestId = null)
 {
+    try {
+        $token = paypalToken();
+    } catch (ApiError $error) {
+        return [0, ['name' => $error->errorCode]];
+    }
+    $headers = ['Authorization: Bearer ' . $token, 'Content-Type: application/json'];
+    if ($requestId !== null) {
+        $headers[] = 'PayPal-Request-Id: ' . $requestId;
+    }
     $ch = curl_init(paypalBaseUrl() . $path);
     curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
     curl_setopt($ch, CURLOPT_CUSTOMREQUEST, $method);
     curl_setopt($ch, CURLOPT_TIMEOUT, 10);
-    curl_setopt($ch, CURLOPT_HTTPHEADER, [
-        'Authorization: Bearer ' . paypalToken(),
-        'Content-Type: application/json',
-    ]);
+    curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
     if ($body !== null) {
         curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($body));
     } elseif ($method == 'POST') {
@@ -62,7 +65,7 @@ function paypalRequest($method, $path, $body = null)
     }
 
     $result = curl_exec($ch);
-    $status = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    $status = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
     curl_close($ch);
 
     return [$status, json_decode((string) $result, true)];

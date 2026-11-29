@@ -39,111 +39,119 @@ function workspaceStaffPosition(Request $req): string
     return $position;
 }
 
-$router->post('/staff', function (Request $req) {
-    $name = $req->input('name');
-    $email = $req->input('email');
-    $password = $req->body['password'] ?? null;
-    if (!is_string($name) || $name === '' || mb_strlen($name) > 100) {
-        throw ApiError::validation(['name' => 'Enter a staff name of up to 100 characters.']);
+function ownStaffProfile(Request $req)
+{
+    $profile = (int) ($req->user['staff_profile_id'] ?? 0);
+    if (!$profile) {
+        throw ApiError::forbidden('This account has no staff profile.');
     }
-    if (!is_string($email) || strlen($email) > 120 || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
-        throw ApiError::validation(['email' => 'Enter a valid email address.']);
+    return $profile;
+}
+
+$router->get('/staff', function (Request $req) {
+    $date = workspaceQueryDate($req, 'date', date('Y-m-d'));
+    $rows = DB::all("SELECT sp.id, u.full_name, sp.position, sp.availability, dep.name AS department,
+        s.id AS shift_id, s.clock_in, s.clock_out FROM staff_profiles sp
+        JOIN users u ON u.id = sp.user_id LEFT JOIN departments dep ON dep.id = sp.department_id
+        LEFT JOIN shifts s ON s.staff_profile_id = sp.id AND s.clock_in < DATE_ADD(?, INTERVAL 1 DAY)
+            AND (s.clock_out IS NULL OR s.clock_out >= ?)
+        WHERE u.is_active = 1 AND u.role = 'general_staff' ORDER BY u.full_name, s.clock_in", [$date, $date]);
+    $roster = ['nurse' => [], 'janitor' => [], 'clerk' => []];
+    foreach ($rows as $row) {
+        $roster[$row['position']][] = $row;
     }
-    if (!is_string($password) || strlen($password) < 8 || strlen($password) > 72 || str_contains($password, "\0")) {
-        throw ApiError::validation(['password' => 'Enter a password from 8 to 72 bytes.']);
+    return $roster;
+}, roles: ['admin']);
+
+$router->patch('/staff/{id}/availability', function (Request $req) {
+    $id = $req->id();
+    if ($req->role() !== 'admin' && $id !== ownStaffProfile($req)) {
+        throw ApiError::forbidden();
     }
-    $position = workspaceStaffPosition($req);
-    $departmentId = workspaceStaffDepartment($req);
-    $task = $req->input('task', '');
-    if (!is_string($task) || mb_strlen($task) > 120) {
-        throw ApiError::validation(['task' => 'Use up to 120 characters.']);
+    $availability = workspaceChoice($req, 'availability', ['on_duty', 'on_break', 'on_leave', 'off']);
+    if (!DB::one('SELECT id FROM staff_profiles WHERE id = ?', [$id])) {
+        throw ApiError::notFound('Staff member not found.');
     }
-    $hash = password_hash($password, PASSWORD_BCRYPT);
-    $id = DB::transaction(function () use ($name, $email, $hash, $position, $departmentId, $task, $req) {
-        $userId = DB::insert(
-            "INSERT INTO users (full_name, email, password_hash, role) VALUES (?, ?, ?, 'general_staff')",
-            [$name, $email, $hash]
-        );
-        $staffId = DB::insert(
-            'INSERT INTO staff_profiles (user_id, position, department_id) VALUES (?, ?, ?)',
-            [$userId, $position, $departmentId]
-        );
-        if ($task !== '') {
-            DB::insert(
-                'INSERT INTO tasks (assigned_to, assigned_by, title) VALUES (?, ?, ?)',
-                [$staffId, $req->user['id'], $task]
-            );
+    DB::run('UPDATE staff_profiles SET availability = ? WHERE id = ?', [$availability, $id]);
+    return ['id' => $id, 'availability' => $availability];
+}, roles: ['admin', 'general_staff']);
+
+$router->post('/shifts', function (Request $req) {
+    $profile = ownStaffProfile($req);
+    if ($req->input('staff_profile_id') !== null &&
+        workspaceInt($req, 'staff_profile_id', 1, 4294967295) !== $profile) {
+        throw ApiError::forbidden();
+    }
+    $id = DB::transaction(function () use ($profile) {
+        DB::one('SELECT id FROM staff_profiles WHERE id = ? FOR UPDATE', [$profile]);
+        $shift = DB::one('SELECT id FROM shifts WHERE staff_profile_id = ? AND clock_out IS NULL', [$profile]);
+        if ($shift) {
+            throw ApiError::conflict('You are already clocked in.');
         }
-        return $staffId;
+        $id = DB::insert('INSERT INTO shifts (staff_profile_id, clock_in) VALUES (?, NOW())', [$profile]);
+        DB::run("UPDATE staff_profiles SET availability = 'on_duty' WHERE id = ?", [$profile]);
+        return $id;
     });
     Response::created(['id' => $id]);
-}, roles: ['admin']);
+}, roles: ['general_staff']);
 
-$router->patch('/staff/{id}', function (Request $req) {
+$router->patch('/shifts/{id}', function (Request $req) {
+    $profile = ownStaffProfile($req);
     $id = $req->id();
-    $task = $req->input('task', '');
-    if (!is_string($task) || mb_strlen($task) > 120) {
-        throw ApiError::validation(['task' => 'Use up to 120 characters.']);
-    }
-    return DB::transaction(function () use ($id, $task, $req) {
-        $staff = DB::one('SELECT id, position, department_id FROM staff_profiles WHERE id = ? FOR UPDATE', [$id]);
-        if (!$staff) {
-            throw ApiError::notFound('Staff member not found.');
+    return DB::transaction(function () use ($profile, $id) {
+        DB::one('SELECT id FROM staff_profiles WHERE id = ? FOR UPDATE', [$profile]);
+        $shift = DB::one('SELECT clock_out FROM shifts WHERE id = ? AND staff_profile_id = ? FOR UPDATE', [$id, $profile]);
+        if (!$shift) {
+            throw ApiError::notFound('Shift not found.');
         }
-        $position = isset($req->body['position']) ? workspaceStaffPosition($req) : $staff['position'];
-        $departmentId = array_key_exists('departmentId', $req->body) ? workspaceStaffDepartment($req) : $staff['department_id'];
-        DB::run('UPDATE staff_profiles SET position = ?, department_id = ? WHERE id = ?', [$position, $departmentId, $id]);
-        if ($task !== '') {
-            $existing = DB::one(
-                "SELECT id FROM tasks WHERE assigned_to = ? AND title = ? AND status <> 'done'",
-                [$id, $task]
-            );
-            if (!$existing) {
-                DB::insert(
-                    'INSERT INTO tasks (assigned_to, assigned_by, title) VALUES (?, ?, ?)',
-                    [$id, $req->user['id'], $task]
-                );
-            }
+        if ($shift['clock_out'] !== null) {
+            throw ApiError::conflict('This shift already ended.');
         }
+        DB::run('UPDATE shifts SET clock_out = NOW() WHERE id = ?', [$id]);
+        DB::run("UPDATE staff_profiles SET availability = 'off' WHERE id = ?", [$profile]);
         return ['id' => $id];
     });
-}, roles: ['admin']);
+}, roles: ['general_staff']);
 
-$router->post('/staff/{id}/clock', function (Request $req) {
-    $id = $req->id();
-    if ($req->role() !== 'admin' && $id !== ($req->user['staff_profile_id'] ?? null)) {
-        throw ApiError::forbidden();
+$router->get('/tasks', function (Request $req) {
+    $assignee = $req->query('assigned_to');
+    if ($req->role() === 'general_staff' || $assignee === 'me') {
+        $profile = $req->role() === 'general_staff' ? ownStaffProfile($req) : ($req->user['staff_profile_id'] ?? 0);
+    } else {
+        $profile = workspaceQueryInt($req, 'assigned_to');
     }
-    $action = $req->input('action');
-    if (!in_array($action, ['in', 'out'], true)) {
-        throw ApiError::validation(['action' => 'Choose in or out.']);
-    }
-    return DB::transaction(function () use ($id, $action) {
-        if (!DB::one('SELECT id FROM staff_profiles WHERE id = ? FOR UPDATE', [$id])) {
-            throw ApiError::notFound('Staff member not found.');
-        }
-        $shift = DB::one('SELECT id FROM shifts WHERE staff_profile_id = ? AND clock_out IS NULL ORDER BY id DESC LIMIT 1', [$id]);
-        if ($action === 'in' && !$shift) {
-            DB::insert('INSERT INTO shifts (staff_profile_id, clock_in) VALUES (?, NOW())', [$id]);
-            DB::run("UPDATE staff_profiles SET availability = 'on_duty' WHERE id = ?", [$id]);
-        } elseif ($action === 'out' && $shift) {
-            DB::run('UPDATE shifts SET clock_out = NOW() WHERE id = ?', [$shift['id']]);
-            DB::run("UPDATE staff_profiles SET availability = 'off' WHERE id = ?", [$id]);
-        }
-        return ['id' => $id];
-    });
+    return DB::all('SELECT * FROM tasks WHERE (? IS NULL OR assigned_to = ?)
+        ORDER BY due_at IS NULL, due_at, id', [$profile, $profile]);
 }, roles: ['admin', 'general_staff']);
 
-$router->post('/tasks/{id}/complete', function (Request $req) {
+$router->post('/tasks', function (Request $req) {
+    $profile = workspaceInt($req, 'assigned_to', 1, 4294967295);
+    $title = workspaceText($req, 'title', 120);
+    $location = workspaceText($req, 'location', 80);
+    $due = str_replace('T', ' ', workspaceText($req, 'due_at', 19));
+    if (strlen($due) === 16) {
+        $due .= ':00';
+    }
+    $date = DateTimeImmutable::createFromFormat('!Y-m-d H:i:s', $due);
+    if (!$date || $date->format('Y-m-d H:i:s') !== $due) {
+        throw ApiError::validation(['due_at' => 'Enter a date and time.']);
+    }
+    if (!DB::one("SELECT sp.id FROM staff_profiles sp JOIN users u ON u.id = sp.user_id
+        WHERE sp.id = ? AND u.is_active = 1 AND u.role = 'general_staff'", [$profile])) {
+        throw ApiError::notFound('Staff member not found.');
+    }
+    Response::created(['id' => DB::insert('INSERT INTO tasks (assigned_to, assigned_by, title, location, due_at)
+        VALUES (?, ?, ?, ?, ?)', [$profile, $req->user['id'], $title, $location, $due])]);
+}, roles: ['admin']);
+
+$router->patch('/tasks/{id}/status', function (Request $req) {
     $id = $req->id();
-    $task = DB::one('SELECT assigned_to FROM tasks WHERE id = ?', [$id]);
-    if (!$task) {
+    $profile = ownStaffProfile($req);
+    $status = workspaceChoice($req, 'status', ['pending', 'in_progress', 'done']);
+    if (!DB::one('SELECT id FROM tasks WHERE id = ? AND assigned_to = ?', [$id, $profile])) {
         throw ApiError::notFound('Task not found.');
     }
-    if ($req->role() !== 'admin' && (int) $task['assigned_to'] !== ($req->user['staff_profile_id'] ?? null)) {
-        throw ApiError::forbidden();
-    }
-    DB::run("UPDATE tasks SET status = 'done' WHERE id = ?", [$id]);
-    return ['id' => $id];
-}, roles: ['admin', 'general_staff']);
-
+    DB::run("UPDATE tasks SET completed_at = IF(? = 'done', COALESCE(completed_at, NOW()), NULL), status = ?
+        WHERE id = ? AND assigned_to = ?", [$status, $status, $id, $profile]);
+    return ['id' => $id, 'status' => $status];
+}, roles: ['general_staff']);

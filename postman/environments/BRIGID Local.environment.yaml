@@ -12,6 +12,8 @@ values:
     value: shanley@gmail.com
   - key: invoice_id
     value: '1'
+  - key: invoice_total
+    value: ''
   - key: order_id
     value: ''
   - key: approve_url

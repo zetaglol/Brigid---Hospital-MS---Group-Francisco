@@ -62,7 +62,7 @@ class DB
             $result = $work();
             $pdo->commit();
             return $result;
-        } catch (Exception $e) {
+        } catch (Throwable $e) {
             $pdo->rollBack();
             throw $e;
         }

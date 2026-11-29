@@ -14,7 +14,7 @@ $router->get('/workspace', function (Request $req) {
         'reports', 'visits', 'medicines', 'prescriptions', 'departments',
     ], []);
 
-    if ($admin || $frontDesk || $doctor) {
+    if ($frontDesk || $doctor) {
         $workspace['patients'] = DB::all(
             "SELECT p.id, p.patient_no AS number, CONCAT(p.first_name, ' ', p.last_name) AS name,
                     p.first_name AS firstName, p.last_name AS lastName, p.birthdate AS birth,
@@ -26,6 +26,9 @@ $router->get('/workspace', function (Request $req) {
             ' ORDER BY p.last_name, p.first_name, p.id',
             $doctor ? [$doctorId, $doctorId] : []
         );
+    }
+
+    if ($admin || $frontDesk || $doctor) {
         $workspace['appointments'] = DB::all(
             "SELECT a.id, a.appointment_no AS number, a.patient_id AS patientId, a.doctor_id AS doctorId,
                     CONCAT(p.first_name, ' ', p.last_name) AS patient, u.full_name AS doctor,
@@ -46,7 +49,7 @@ $router->get('/workspace', function (Request $req) {
         );
         $workspace['doctors'] = DB::all(
             "SELECT d.id, u.full_name AS name, dep.name AS department, d.department_id AS departmentId,
-                    d.specialty, d.license_no AS licenseNo, d.consultation_fee AS fee,
+                    d.specialty, d.license_no AS licenseNo, d.consultation_fee AS fee, d.google_calendar_id AS calendarId,
                     CASE d.duty_status WHEN 'on_duty' THEN 'On duty' WHEN 'on_leave' THEN 'On leave'
                         ELSE 'Off duty' END AS status,
                     (SELECT GROUP_CONCAT(CONCAT(ELT(ds.day_of_week + 1, 'Sun', 'Mon', 'Tue', 'Wed', 'Thu',
@@ -56,17 +59,17 @@ $router->get('/workspace', function (Request $req) {
                      FROM doctor_schedules ds WHERE ds.doctor_id = d.id) AS schedule
              FROM doctors d JOIN users u ON u.id = d.user_id
              LEFT JOIN departments dep ON dep.id = d.department_id
-             WHERE u.is_active = 1 ORDER BY u.full_name, d.id"
+             WHERE u.is_active = 1 AND u.role = 'doctor' ORDER BY u.full_name, d.id"
         );
     }
 
-    if ($admin || $doctor || $frontDesk || $cashier) {
+    if ($doctor || $frontDesk) {
         $workspace['visits'] = DB::all(
             "SELECT v.id, v.appointment_id AS appointmentId, v.patient_id AS patientId, v.doctor_id AS doctorId,
                     CONCAT(p.first_name, ' ', p.last_name) AS patient, u.full_name AS doctor,
                     DATE(v.started_at) AS date, v.started_at AS startedAt, v.closed_at AS closedAt,
                     IF(v.status = 'closed', 'Closed', 'Open') AS status" .
-                    ($admin || $doctor ? ', v.notes, v.diagnosis' : '') .
+                    ($doctor ? ', v.notes, v.diagnosis' : '') .
             ' FROM visits v JOIN patients p ON p.id = v.patient_id
               JOIN doctors d ON d.id = v.doctor_id JOIN users u ON u.id = d.user_id' .
             ($doctor ? ' WHERE v.doctor_id = ?' : '') . ' ORDER BY v.started_at DESC, v.id DESC',
@@ -77,7 +80,7 @@ $router->get('/workspace', function (Request $req) {
     if ($admin || $role === 'general_staff') {
         $workspace['staff'] = DB::all(
             "SELECT sp.id, u.full_name AS name, u.role, sp.position,
-                    sp.department_id AS departmentId, dep.name AS department,
+                    sp.department_id AS departmentId, dep.name AS department, sp.availability,
                     s.id AS shiftId, s.clock_in AS clockIn, s.clock_out AS clockOut,
                     CONCAT(DATE_FORMAT(s.clock_in, '%b %e %H:%i'),
                            IF(s.clock_out IS NULL, '', CONCAT('–', TIME_FORMAT(s.clock_out, '%H:%i')))) AS shift,
@@ -91,7 +94,7 @@ $router->get('/workspace', function (Request $req) {
                                            ORDER BY (clock_out IS NULL) DESC, clock_in DESC, id DESC LIMIT 1)
              LEFT JOIN tasks t ON t.id = (SELECT id FROM tasks WHERE assigned_to = sp.id
                                           ORDER BY (status = 'done'), id DESC LIMIT 1)
-             WHERE u.is_active = 1" . ($admin ? '' : ' AND sp.user_id = ?') . ' ORDER BY u.full_name, sp.id',
+             WHERE u.is_active = 1 AND u.role = 'general_staff'" . ($admin ? '' : ' AND sp.user_id = ?') . ' ORDER BY u.full_name, sp.id',
             $admin ? [] : [$user['id']]
         );
         $roleLabels = [
@@ -104,21 +107,22 @@ $router->get('/workspace', function (Request $req) {
         unset($staff);
     }
 
-    if ($admin || $doctor || $pharmacy) {
+    if ($doctor || $pharmacy) {
         $workspace['medicines'] = DB::all(
             'SELECT id, name, dosage_form AS dosageForm, strength, unit_price AS unitPrice,
                     reorder_level AS reorderLevel FROM medicines WHERE is_active = 1 ORDER BY name, id'
         );
     }
 
-    if ($admin || $pharmacy) {
+    if ($pharmacy) {
         $workspace['pharmacy'] = DB::all(
             "SELECT b.id, b.medicine_id AS medicineId, m.name, m.dosage_form AS dosageForm, m.strength,
                     m.unit_price AS unitPrice, m.reorder_level AS reorderLevel, b.batch_no AS batch,
                     b.qty_on_hand AS stock, b.expiry_date AS expiry, b.received_at AS receivedAt,
                     CASE WHEN b.expiry_date < CURRENT_DATE THEN 'Expired'
                         WHEN b.qty_on_hand = 0 THEN 'Out of stock'
-                        WHEN b.qty_on_hand <= m.reorder_level THEN 'Low stock' ELSE 'In stock' END AS status
+                        WHEN (SELECT SUM(x.qty_on_hand) FROM medicine_batches x WHERE x.medicine_id = m.id
+                              AND x.expiry_date >= CURRENT_DATE) < m.reorder_level THEN 'Low stock' ELSE 'In stock' END AS status
              FROM medicine_batches b JOIN medicines m ON m.id = b.medicine_id
              WHERE m.is_active = 1 ORDER BY b.expiry_date, m.name, b.id"
         );
@@ -151,7 +155,7 @@ $router->get('/workspace', function (Request $req) {
         $workspace['prescriptions'] = $prescriptions;
     }
 
-    if ($admin || $cashier) {
+    if ($cashier) {
         $workspace['billing'] = DB::all(
             "SELECT i.id, i.invoice_no AS number, i.visit_id AS visitId, i.patient_id AS patientId,
                     CONCAT(p.first_name, ' ', p.last_name) AS patient, i.total_amount AS amount, i.paid_at AS paidAt,
@@ -175,7 +179,7 @@ $router->get('/workspace', function (Request $req) {
         $admin ? [$user['id']] : array_fill(0, 4, $user['id'])
     );
 
-    if ($admin) {
+    if ($admin || $frontDesk || $pharmacy) {
         $workspace['departments'] = DB::all('SELECT id, name FROM departments ORDER BY name');
     }
 

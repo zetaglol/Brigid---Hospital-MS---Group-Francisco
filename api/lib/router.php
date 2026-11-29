@@ -80,7 +80,7 @@ class Router
                 }
             }
 
-            $req->user = Auth::user();
+            $req->user = Auth::user(!($method === 'GET' && $path === '/alerts'));
             if (!$route['public']) {
                 if (!$req->user) {
                     throw new ApiError(401, 'UNAUTHENTICATED', 'Please log in first.');
@@ -88,6 +88,8 @@ class Router
                 if (count($route['roles']) > 0 && !in_array($req->user['role'], $route['roles'])) {
                     throw ApiError::forbidden();
                 }
+                // Release the session before an external call so alert polling can continue.
+                session_write_close();
                 RateLimiter::hit($req->user['id'], $route['bucket']);
             }
 
