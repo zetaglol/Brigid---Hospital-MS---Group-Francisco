@@ -1,9 +1,15 @@
 <?php
 
+// Shared input checks for all route files. Loads first since the name starts with _
+// Each one throws a 400 VALIDATION_ERROR with the field name in details, ex. {"first_name": "is required"}
+
 function workspaceText(Request $req, string $key, int $max, bool $required = true): ?string
 {
     $value = $req->input($key, '');
-    if (!is_string($value) || mb_strlen($value) > $max || ($required && $value === '')) {
+    if ($required && ($value === null || $value === '')) {
+        throw ApiError::validation([$key => 'is required']);
+    }
+    if (!is_string($value) || mb_strlen($value) > $max) {
         throw ApiError::validation([$key => "Enter up to $max characters."]);
     }
     return $value === '' ? null : $value;
@@ -37,7 +43,9 @@ function workspaceDate(Request $req, string $key): string
     return $value;
 }
 
-// Allocate under the caller's insert transaction so failed writes do not consume numbers.
+// Makes the next yearly number, ex. P-2026-00003 / A-2026-00012 / INV-2026-00007 (FR-03).
+// Counter lives in record_sequences. Call it inside the insert's transaction so a failed insert
+// rolls the counter back too and no number gets skipped
 function workspaceNumber($prefix)
 {
     $year = (int) date('Y');

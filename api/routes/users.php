@@ -2,15 +2,15 @@
 
 /**
  * Users (FR-02)
- * Owner: Ronel. Planned: Tue, Dec 1.
+ * Owner: Ronel. Code by Jed
  *
- * Endpoints to build (SRS Section 7.3):
+ * Endpoints (SRS 7.3), all built. QA tests: docs/API-TESTS.md section 6
  *   GET    /api/v1/users       List users  [Admin]
  *   POST   /api/v1/users       Create a user  [Admin]
  *   PATCH  /api/v1/users/{id}  Edit, deactivate or reset a user  [Admin]
  *
- * How to add one: check README.md (Writing an endpoint)
- * Roles in code: admin, front_desk, doctor, general_staff, pharmacist, cashier.
+ * Passwords are bcrypt hashed (NFR-04), never returned. Deactivate = is_active 0, they get kicked out on
+ * their next request. Making a doctor or general_staff user also makes their doctors / staff_profiles row
  */
 
 function accountEmail(Request $req)

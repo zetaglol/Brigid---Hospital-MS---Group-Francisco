@@ -2,9 +2,9 @@
 
 /**
  * Reports and Alerts (FR-34 to FR-38)
- * Owner: after Thursday. Planned: second half.
+ * Owner: Jed (alert banner + dashboard screens). Code by Jed
  *
- * Endpoints to build (SRS Section 7.3):
+ * Endpoints (SRS 7.3), all built. QA tests: docs/API-TESTS.md section 14
  *   POST   /api/v1/alerts                        Send an emergency alert or delivery notice  [All]
  *   GET    /api/v1/alerts?status=active          Active alerts (screens poll every 3 seconds)  [All]
  *   POST   /api/v1/alerts/{id}/acknowledgements  Acknowledge an alert  [All]
@@ -12,10 +12,14 @@
  *   GET    /api/v1/reports/shift?date=&shift=    Shift report  [Admin]
  *   GET    /api/v1/dashboard                     Dashboard counts  [Admin]
  *
- * How to add one: check README.md (Writing an endpoint)
- * Roles in code: admin, front_desk, doctor, general_staff, pharmacist, cashier.
+ * Alert routes have no roles: on purpose, every logged in user can send/see alerts (FR-34).
+ * Every screen polls GET /alerts every 3 sec (app.js) so the banner shows within 5 sec (NFR-03).
+ * Reports and dashboard have no tables of their own, theyre counted from the other tables (SRS 7.4)
  */
 
+// Who can see an alert: the sender, everyone if it has no target departments (emergencies),
+// or people in one of the target departments (delivery notices, FR-35). Admin sees all.
+// Has 3 ? placeholders, all the user id
 function workspaceAlertAccess(string $alias = 'a'): string
 {
     return "($alias.sent_by = ?
@@ -77,6 +81,7 @@ $router->get('/alerts', function (Request $req) {
         LEFT JOIN alert_acknowledgements mine ON mine.alert_id = a.id AND mine.user_id = ?
         WHERE (? IS NULL OR a.status = ?)' . ($admin ? '' : ' AND ' . workspaceAlertAccess()) .
         ' ORDER BY a.created_at DESC, a.id DESC', $args);
+    // FR-36 only the sender (and admin) gets the list of who acknowledged and when
     foreach ($alerts as &$alert) {
         if ((int) $alert['sent_by'] === (int) $userId || $admin) {
             $alert['acknowledgements'] = DB::all('SELECT ack.user_id, u.full_name, ack.acknowledged_at
@@ -116,6 +121,7 @@ $router->post('/alerts/{id}/acknowledgements', function (Request $req) {
         if ($alert['status'] !== 'active') {
             throw ApiError::conflict('This alert is already resolved.');
         }
+        // 1 ack per user per alert. Clicking again keeps the first time instead of erroring
         DB::run(
             'INSERT INTO alert_acknowledgements (alert_id, user_id) VALUES (?, ?)
              ON DUPLICATE KEY UPDATE acknowledged_at = acknowledged_at',
@@ -135,6 +141,8 @@ $router->get('/dashboard', function (Request $req) {
         (SELECT COUNT(*) FROM alerts WHERE status = 'active') AS active_alerts");
 }, roles: ['admin']);
 
+// FR-37 shift windows in Manila time: day 06-14, evening 14-22, night 22-06 the next day.
+// Staff on duty = anyone whose shift overlaps the window, even if they clocked in before it
 $router->get('/reports/shift', function (Request $req) {
     $date = workspaceQueryDate($req, 'date', date('Y-m-d'));
     $shift = workspaceQueryChoice($req, 'shift', ['day', 'evening', 'night'], 'day');

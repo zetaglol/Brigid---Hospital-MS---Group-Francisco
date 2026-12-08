@@ -1,5 +1,12 @@
 <?php
 
+/**
+ * GET /api/v1/workspace -- extra, not in SRS 7.3. Code by Jed
+ * The frontend (public/app.js) loads everything for the logged in role in 1 call instead of 10.
+ * Each block below only runs for roles that are allowed to see it, so its the same access as the
+ * normal SRS GETs. QA tests the SRS GETs, this one is just for the UI
+ */
+
 $router->get('/workspace', function (Request $req) {
     $user = $req->user;
     $role = $user['role'];

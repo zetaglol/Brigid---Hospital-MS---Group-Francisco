@@ -2,23 +2,25 @@
 
 /**
  * Visits and consultation (FR-18, FR-29)
- * Owner: Ronel (check-in, Thu); FR-18 after Thursday. Planned: Thu, Dec 3.
+ * Owner: Ronel. Code by Jed
  *
- * Endpoints to build (SRS Section 7.3):
+ * Endpoints (SRS 7.3), all built. QA tests: docs/API-TESTS.md section 10
  *   POST   /api/v1/visits                     Start a visit at check-in; opens its invoice with the consultation fee  [Front Desk]
  *   PATCH  /api/v1/visits/{id}                Record diagnosis, close visit  [Doctor]
  *   POST   /api/v1/visits/{id}/prescriptions  Write a prescription  [Doctor]
  *
- * How to add one: check README.md (Writing an endpoint)
- * Roles in code: admin, front_desk, doctor, general_staff, pharmacist, cashier.
+ * Flow: check-in (POST /visits) -> doctor writes prescriptions -> doctor closes with a diagnosis ->
+ * pharmacy dispenses -> cashier takes payment. Diagnosis never leaves BRIGID (NFR-09)
  */
 
-
+// Same thing as the check-in button, see checkInAppointment() in appointments.php
 $router->post('/visits', function (Request $req) {
     $result = checkInAppointment(workspaceInt($req, 'appointment_id', 1, 4294967295));
     Response::created(['id' => $result['visit_id']] + $result);
 }, roles: ['front_desk']);
 
+// Finds the visit only if its the logged in doctor's own and still open.
+// Another doctor's visit gives 404 (not 403) so they cant even tell it exists
 function openDoctorVisit(Request $req)
 {
     $visit = DB::one('SELECT * FROM visits WHERE id = ? AND doctor_id = ? FOR UPDATE',
@@ -45,6 +47,7 @@ $router->post('/visits/{id}/prescriptions', function (Request $req) {
             if (!is_array($item)) {
                 throw ApiError::validation(["items.$index" => 'Enter a medicine and quantity.']);
             }
+            // Wrap each item in its own Request so we can reuse the same validation helpers on it
             $itemRequest = new Request('GET', '');
             $itemRequest->body = $item;
             $medicine = workspaceInt($itemRequest, 'medicine_id', 1, 4294967295);
@@ -63,6 +66,7 @@ $router->post('/visits/{id}/prescriptions', function (Request $req) {
 $router->patch('/visits/{id}', function (Request $req) {
     return DB::transaction(function () use ($req) {
         $visit = openDoctorVisit($req);
+        // += only fills keys that werent sent, so fields left out keep their saved value
         $req->body += ['diagnosis' => $visit['diagnosis'], 'notes' => $visit['notes']];
         $status = workspaceChoice($req, 'status', ['open', 'closed']);
         $diagnosis = workspaceText($req, 'diagnosis', 2000, $status === 'closed');

@@ -2,19 +2,19 @@
 
 /**
  * Doctors and departments (FR-13 to FR-17)
- * Owner: Ronel. Planned: Wed, Dec 2.
+ * Owner: Ronel. Code by Jed
  *
- * Endpoints to build (SRS Section 7.3):
+ * Endpoints (SRS 7.3), all built. QA tests: docs/API-TESTS.md section 8
  *   GET    /api/v1/departments                        List departments  [All]
  *   GET    /api/v1/doctors?department_id=             List doctors, filter by department and duty  [All]
  *   POST   /api/v1/doctors                            Add a doctor  [Admin]
  *   PATCH  /api/v1/doctors/{id}                       Edit a doctor, assign department  [Admin]
  *   PUT    /api/v1/doctors/{id}/schedule              Set weekly schedule  [Admin]
  *   PATCH  /api/v1/doctors/{id}/duty-status           Set duty status  [Admin, Doctor (self)]
- *   GET    /api/v1/reports/doctor-workload?from=&to=  Patients per doctor (FR-17, after Thursday)  [Admin]
+ *   GET    /api/v1/reports/doctor-workload?from=&to=  Patients per doctor (FR-17)  [Admin]
  *
- * How to add one: check README.md (Writing an endpoint)
- * Roles in code: admin, front_desk, doctor, general_staff, pharmacist, cashier.
+ * Schedule days: 0 = Sunday ... 6 = Saturday (same as PHP date('w')). A doctor can only change their own
+ * duty status, admin can change anyone's. Adding a doctor also makes their login (users row)
  */
 
 

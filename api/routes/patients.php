@@ -2,17 +2,17 @@
 
 /**
  * Patients (FR-03 to FR-07)
- * Owner: Ronel. Planned: Tue, Dec 1.
+ * Owner: Ronel. Code by Jed
  *
- * Endpoints to build (SRS Section 7.3):
+ * Endpoints (SRS 7.3), all built. QA tests: docs/API-TESTS.md section 7
  *   GET    /api/v1/patients?search=       Search patients  [Front Desk, Doctor, Cashier]
  *   POST   /api/v1/patients               Register a patient  [Front Desk]
  *   GET    /api/v1/patients/{id}          View one patient  [Front Desk, Doctor, Cashier]
  *   PATCH  /api/v1/patients/{id}          Update or archive a patient  [Front Desk]
  *   GET    /api/v1/patients/{id}/history  Visits, prescriptions, payments  [Front Desk, Doctor]
  *
- * How to add one: check README.md (Writing an endpoint)
- * Roles in code: admin, front_desk, doctor, general_staff, pharmacist, cashier.
+ * Patient no. is P-YYYY-NNNNN from workspaceNumber() (FR-03). Archive = is_archived 1, records are never
+ * deleted (FR-07). Cashier only gets name, no. and birthdate, no contact/address/allergies (RA 10173)
  */
 
 

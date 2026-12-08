@@ -2,19 +2,19 @@
 
 /**
  * Billing and PayPal (FR-29 to FR-33)
- * Owner: Ronel (cash, Thu); Ezekiel (PayPal, Thu). Planned: Thu, Dec 3.
+ * Owner: Ronel (cash), Ezekiel (PayPal). Code by Jed and Ezekiel
  *
- * Endpoints to build (SRS Section 7.3):
+ * Endpoints (SRS 7.3), all built. QA tests: docs/API-TESTS.md sections 5 and 12
  *   GET    /api/v1/invoices?status=unpaid            Unpaid invoices  [Cashier]
  *   GET    /api/v1/invoices/{id}                     One invoice with its lines  [Cashier]
  *   POST   /api/v1/invoices/{id}/items               Add a lab or other charge  [Cashier]
  *   POST   /api/v1/invoices/{id}/payments            Record a cash payment (bucket: payment)  [Cashier]
  *   POST   /api/v1/invoices/{id}/paypal-orders       Start a PayPal payment (bucket: payment)  [Cashier]
  *   POST   /api/v1/paypal-orders/{orderId}/captures  Confirm the PayPal payment (bucket: payment)  [Cashier]
- *   GET    /api/v1/invoices/{id}/receipt             Printable receipt, payer masked (after Thursday)  [Cashier]
+ *   GET    /api/v1/invoices/{id}/receipt             Printable receipt, payer masked  [Cashier]
  *
- * How to add one: check README.md (Writing an endpoint)
- * Roles in code: admin, front_desk, doctor, general_staff, pharmacist, cashier.
+ * The invoice itself is made at check-in (FR-29), see checkInAppointment() in appointments.php
+ * Only the invoice no. and amount go to PayPal, never patient details (RA 10173)
  */
 
 // PayPal part (Ezekiel)
@@ -26,6 +26,8 @@ $router->get('/paypal/test', function (Request $req) {
     return ['paypal' => 'connected', 'mode' => 'sandbox'];
 }, roles: ['admin']);
 
+// Every payment route starts here. FOR UPDATE locks the invoice row until the transaction ends,
+// so 2 cashiers clicking at the same time cant both pay it
 function payableInvoice($id)
 {
     $invoice = DB::one('SELECT * FROM invoices WHERE id = ? FOR UPDATE', [$id]);
@@ -86,6 +88,8 @@ $router->post('/invoices/{id}/paypal-orders', function (Request $req) {
         if ($invoice['total_amount'] <= 0) {
             throw ApiError::conflict('This invoice has nothing to pay yet.');
         }
+        // If theres already an open PayPal order, reuse it instead of making a 2nd one.
+        // Only make a new one if PayPal says the old one is gone or voided
         $open = DB::one("SELECT * FROM payments WHERE invoice_id = ? AND method = 'paypal'
             AND status = 'created' ORDER BY id DESC LIMIT 1", [$invoice['id']]);
         if ($open) {
@@ -133,6 +137,8 @@ $router->post('/invoices/{id}/paypal-orders', function (Request $req) {
     Response::created(billingResult($result));
 }, roles: ['cashier'], bucket: 'payment');
 
+// Saves a finished capture. Checks PayPal really charged the same amount in PHP before marking it paid,
+// and only keeps the masked payer email (ex. sb***@personal.example.com)
 function savePayPalCapture($payment, $invoice, $order)
 {
     $capture = $order['purchase_units'][0]['payments']['captures'][0] ?? [];
@@ -159,7 +165,10 @@ $router->post('/paypal-orders/{orderId}/captures', function (Request $req) {
     if ($payment['status'] === 'completed') {
         throw ApiError::conflict('This PayPal payment was already captured.');
     }
-    // Keep a durable marker before sending a request that could charge the payer.
+    // Capture is done in 2 steps so nobody gets charged twice (SRS 7.2):
+    // step 1 asks PayPal for the order status and saves capture_attempted_at before we try to charge,
+    // step 2 sends the capture with a PayPal-Request-Id, so if it times out and gets retried PayPal
+    // treats it as the same request
     $ready = DB::transaction(function () use ($orderId, $payment) {
         $invoice = payableInvoice($payment['invoice_id']);
         $current = DB::one('SELECT * FROM payments WHERE id = ? FOR UPDATE', [$payment['id']]);
@@ -211,6 +220,8 @@ $router->post('/invoices/{id}/payments', function (Request $req) {
     return billingResult(DB::transaction(function () use ($req) {
         $id = $req->id();
         $invoice = payableInvoice($id);
+        // NFR-11 cash still works if PayPal failed. But if a PayPal capture was already tried,
+        // ask PayPal first: if it actually went through we save that instead of charging cash on top
         $attempts = DB::all("SELECT * FROM payments WHERE invoice_id = ? AND method = 'paypal'
             AND status = 'created' AND capture_attempted_at IS NOT NULL", [$id]);
         foreach ($attempts as $attempt) {
@@ -275,6 +286,7 @@ $router->post('/invoices/{id}/items', function (Request $req) {
         if ($price * $quantity + $invoice['total_amount'] > 99999999.99) {
             throw ApiError::validation(['unit_price' => 'The invoice total would be out of range.']);
         }
+        // Total changed, so any open PayPal order has the old amount. Close it, cashier starts a new one
         DB::run("UPDATE payments SET status = 'failed' WHERE invoice_id = ? AND status = 'created'", [$id]);
         $item = DB::insert('INSERT INTO invoice_items (invoice_id, item_type, description, quantity, unit_price, line_total)
             VALUES (?, ?, ?, ?, ?, CAST(? AS DECIMAL(10,2)) * ?)',

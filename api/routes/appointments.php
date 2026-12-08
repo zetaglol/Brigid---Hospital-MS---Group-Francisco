@@ -1,6 +1,20 @@
 <?php
 
-// Appointments and Google Calendar (FR-08 to FR-12).
+/**
+ * Appointments and Google Calendar (FR-08 to FR-12)
+ * Owner: Ezekiel. Code by Jed, Google part in api/lib/gcal.php
+ *
+ * Endpoints (SRS 7.3), all built. QA tests: docs/API-TESTS.md section 9
+ *   GET    /api/v1/doctors/{id}/slots?date=          Free slots for a date  [Front Desk]
+ *   GET    /api/v1/appointments?date=&doctor_id=     List appointments  [Front Desk, Doctor, Admin]
+ *   POST   /api/v1/appointments                      Book; Google creates the event  [Front Desk]
+ *   PATCH  /api/v1/appointments/{id}                 Reschedule; Google moves the event  [Front Desk]
+ *   PATCH  /api/v1/appointments/{id}/status          Cancel, check in or mark no-show; Google deletes on cancel  [Front Desk]
+ *   POST   /api/v1/appointments/{id}/calendar-syncs  Retry a pending sync  [Front Desk, Admin]
+ *
+ * The appointment is saved first, then Google gets called. If Google fails it stays "pending" and
+ * the Retry button (calendar-syncs) or the next booking tries again (NFR-11)
+ */
 
 function appointmentDate($value)
 {
@@ -12,6 +26,9 @@ function appointmentDate($value)
     return $date;
 }
 
+// Cuts the doctor's working hours that day into slots, ex. 08:00-12:00 every 30 min = 8 slots.
+// Uses date('w') so 0 = Sunday ... 6 = Saturday, same as doctor_schedules.day_of_week. Past times are skipped
+// Returns [start => end]
 function appointmentScheduleSlots($doctorId, DateTimeImmutable $date)
 {
     $dateText = $date->format('Y-m-d');
@@ -35,6 +52,8 @@ function appointmentScheduleSlots($doctorId, DateTimeImmutable $date)
     return $slots;
 }
 
+// FR-10 two times overlap when one starts before the other ends. Checks the doctor AND the patient,
+// so a patient cant be booked with 2 doctors at once. Cancelled/no-show ones dont count
 function appointmentOverlaps($doctorId, $patientId, $start, $end, $skipAppointmentId = 0)
 {
     return DB::all("SELECT start_at, end_at FROM appointments
@@ -44,6 +63,8 @@ function appointmentOverlaps($doctorId, $patientId, $start, $end, $skipAppointme
         [$skipAppointmentId, $end, $start, $doctorId, $patientId]);
 }
 
+// Check-in = start the visit + open its invoice with the consultation fee (FR-29), all in 1 transaction.
+// Safe to click twice: if the visit already exists it just returns the same visit and invoice
 function checkInAppointment($id)
 {
     return DB::transaction(function () use ($id) {
@@ -126,6 +147,9 @@ $router->get('/appointments', function (Request $req) {
     return DB::all($sql . ' ORDER BY a.start_at, a.id', $params);
 }, roles: ['front_desk', 'doctor', 'admin']);
 
+// Book ($id = null) and reschedule ($id = the appointment) share this.
+// Order of checks: valid date/time -> doctor exists and is on duty (FR-09) -> patient not archived ->
+// time is one of the doctor's slots (FR-10) -> no overlap (409) -> save -> then call Google
 function saveWorkspaceAppointment(Request $req, $id = null)
 {
     $req->body += ['doctor_id' => $req->input('doctorId'), 'patient_id' => $req->input('patientId')];
@@ -170,7 +194,8 @@ function saveWorkspaceAppointment(Request $req, $id = null)
                 throw ApiError::validation(['doctor_id' => 'Reschedule this appointment with its existing doctor and patient.']);
             }
         }
-        // Serialize bookings for the same doctor or patient before checking for overlap.
+        // FOR UPDATE on the doctor row makes bookings for the same doctor wait in line,
+        // so 2 clerks cant grab the same slot at the same time
         $doctorRow = DB::one('SELECT d.id, d.department_id, d.duty_status
             FROM doctors d JOIN users u ON u.id = d.user_id WHERE d.id = ? AND u.is_active = 1 AND u.role = \'doctor\' FOR UPDATE',
             [$doctor]);
@@ -205,6 +230,8 @@ function saveWorkspaceAppointment(Request $req, $id = null)
         return ['id' => $id, 'appointment_no' => $number];
     });
 
+    // Google gets 10 seconds max (NFR-02). The booking is already saved above, so if Google is slow
+    // or down the clerk still gets the appointment, just with calendar_sync = pending
     $deadline = microtime(true) + 10;
     $result = $saved + syncAppointmentCalendar($saved['id'], $deadline);
     if ($id === null && microtime(true) < $deadline) {
@@ -234,8 +261,17 @@ $router->patch('/appointments/{id}/status', function (Request $req) {
     if ($status === 'checked_in') {
         return checkInAppointment($id);
     }
-    $req->body += ['reason' => $req->input('cancel_reason')];
-    $reason = $status === 'cancelled' ? workspaceText($req, 'reason', 255) : null;
+    // FR-11 cancel needs a reason. SRS field is cancel_reason, the UI still sends reason so take both
+    $reason = null;
+    if ($status === 'cancelled') {
+        $reason = $req->input('cancel_reason', $req->input('reason'));
+        if (!is_string($reason) || $reason === '') {
+            throw ApiError::validation(['cancel_reason' => 'is required when cancelling']);
+        }
+        if (mb_strlen($reason) > 255) {
+            throw ApiError::validation(['cancel_reason' => 'Use up to 255 characters.']);
+        }
+    }
     $result = DB::transaction(function () use ($id, $status, $reason) {
         $appointment = DB::one('SELECT status FROM appointments WHERE id = ? FOR UPDATE', [$id]);
         if (!$appointment) {

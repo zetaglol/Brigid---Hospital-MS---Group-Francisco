@@ -2,9 +2,9 @@
 
 /**
  * Staff (FR-19 to FR-23)
- * Owner: after Thursday. Planned: second half.
+ * Owner: Ezekiel (general staff screens). Code by Jed
  *
- * Endpoints to build (SRS Section 7.3):
+ * Endpoints (SRS 7.3), all built. QA tests: docs/API-TESTS.md section 13
  *   GET    /api/v1/staff?date=              Duty roster  [Admin]
  *   PATCH  /api/v1/staff/{id}/availability  Set availability  [General Staff (self), Admin]
  *   POST   /api/v1/shifts                   Clock in  [General Staff]
@@ -13,8 +13,8 @@
  *   POST   /api/v1/tasks                    Assign a task  [Admin]
  *   PATCH  /api/v1/tasks/{id}/status        Update task status  [General Staff]
  *
- * How to add one: check README.md (Writing an endpoint)
- * Roles in code: admin, front_desk, doctor, general_staff, pharmacist, cashier.
+ * General staff = nurses, janitors, clerks. Each has a staff_profiles row (made with the user in users.php).
+ * They can only touch their own shifts, tasks and availability, ownStaffProfile() gives their profile id
  */
 
 function workspaceStaffDepartment(Request $req): ?int
@@ -48,6 +48,7 @@ function ownStaffProfile(Request $req)
     return $profile;
 }
 
+// FR-23 roster for a date, grouped by position. Shows anyone whose shift touches that day
 $router->get('/staff', function (Request $req) {
     $date = workspaceQueryDate($req, 'date', date('Y-m-d'));
     $rows = DB::all("SELECT sp.id, u.full_name, sp.position, sp.availability, dep.name AS department,
@@ -76,6 +77,8 @@ $router->patch('/staff/{id}/availability', function (Request $req) {
     return ['id' => $id, 'availability' => $availability];
 }, roles: ['admin', 'general_staff']);
 
+// FR-19 clock in. Only 1 open shift at a time, clocking in also sets availability to on_duty
+// (clock out sets it back to off)
 $router->post('/shifts', function (Request $req) {
     $profile = ownStaffProfile($req);
     if ($req->input('staff_profile_id') !== null &&
@@ -144,6 +147,7 @@ $router->post('/tasks', function (Request $req) {
         VALUES (?, ?, ?, ?, ?)', [$profile, $req->user['id'], $title, $location, $due])]);
 }, roles: ['admin']);
 
+// FR-21 pending -> in_progress -> done. completed_at is saved when its done (the shift report uses it)
 $router->patch('/tasks/{id}/status', function (Request $req) {
     $id = $req->id();
     $profile = ownStaffProfile($req);

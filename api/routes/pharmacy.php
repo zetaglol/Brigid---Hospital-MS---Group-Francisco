@@ -2,9 +2,9 @@
 
 /**
  * Pharmacy (FR-24 to FR-28)
- * Owner: after Thursday. Planned: second half.
+ * Owner: Vincent (pharmacy screens). Code by Jed
  *
- * Endpoints to build (SRS Section 7.3):
+ * Endpoints (SRS 7.3), all built. QA tests: docs/API-TESTS.md section 11
  *   GET    /api/v1/medicines?low_stock=1                List medicines, low-stock filter  [Pharmacist, Doctor]
  *   POST   /api/v1/medicines                            Add a medicine  [Pharmacist]
  *   PATCH  /api/v1/medicines/{id}                       Edit a medicine  [Pharmacist]
@@ -13,8 +13,8 @@
  *   GET    /api/v1/prescriptions?status=pending         Prescriptions to dispense  [Pharmacist]
  *   PATCH  /api/v1/prescriptions/{id}/status            Dispense; adds medicine lines to the invoice  [Pharmacist]
  *
- * How to add one: check README.md (Writing an endpoint)
- * Roles in code: admin, front_desk, doctor, general_staff, pharmacist, cashier.
+ * Stock lives per batch (medicine_batches), every change also writes a stock_movements row so theres
+ * a history of who added/removed what. Expired batches dont count as stock
  */
 
 function medicineValues(Request $req)
@@ -24,6 +24,7 @@ function medicineValues(Request $req)
         workspaceInt($req, 'reorder_level', 0, 4294967295)];
 }
 
+// Medicines + their stock = sum of all unexpired batches. FR-26 low stock = stock below reorder_level
 function medicineStockQuery()
 {
     return 'SELECT m.*, COALESCE(s.stock, 0) AS stock FROM medicines m
@@ -61,6 +62,8 @@ $router->patch('/medicines/{id}', function (Request $req) {
     });
 }, roles: ['pharmacist']);
 
+// FR-25 delivery = new batch with a positive qty. correction = +/- on an existing batch (ex. broken bottle -1),
+// cant go below 0
 $router->post('/medicines/{id}/stock-movements', function (Request $req) {
     $medicine = $req->id();
     $reason = workspaceChoice($req, 'reason', ['delivery', 'correction']);
@@ -116,6 +119,9 @@ $router->get('/prescriptions', function (Request $req) {
     return $rows;
 }, roles: ['pharmacist']);
 
+// FR-27 dispense. For each medicine: take from the batch that expires first, then the next one, until the
+// qty is covered (not enough stock = 409, nothing changes since its all 1 transaction).
+// Then each medicine becomes a line on the visit's invoice. Already dispensed = just returns ok, no double lines
 $router->patch('/prescriptions/{id}/status', function (Request $req) {
     workspaceChoice($req, 'status', ['dispensed']);
     $id = $req->id();
@@ -139,6 +145,7 @@ $router->patch('/prescriptions/{id}/status', function (Request $req) {
             [$invoice['id']])) {
             throw ApiError::conflict('This invoice has an open PayPal order.');
         }
+        // Adding medicine changes the total, so an open PayPal order (old amount) gets closed
         DB::run("UPDATE payments SET status = 'failed' WHERE invoice_id = ? AND status = 'created'", [$invoice['id']]);
         $items = DB::all(
             'SELECT i.id, i.medicine_id, i.quantity, m.name, m.unit_price
