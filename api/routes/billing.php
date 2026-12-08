@@ -82,6 +82,26 @@ function readPayPalOrder($id)
     return [$code, $order];
 }
 
+// Before the total changes, check orders where a capture might have been sent (capture_attempted_at).
+// Asks PayPal: if it got paid, stop so the cashier captures it. If not, no money moved so close it.
+// Without this an old order blocks dispensing forever, and dispensing blocks payment
+function settleAttemptedPayPalOrders($invoiceId)
+{
+    $attempted = DB::all("SELECT id, paypal_order_id FROM payments WHERE invoice_id = ? AND method = 'paypal'
+        AND status = 'created' AND capture_attempted_at IS NOT NULL FOR UPDATE", [$invoiceId]);
+    foreach ($attempted as $payment) {
+        [$code, $order] = readPayPalOrder($payment['paypal_order_id']);
+        if ($code === 200 && ($order['status'] ?? null) === 'COMPLETED') {
+            return ApiError::conflict('This invoice has a finished PayPal payment. Select PayPal, then Capture payment to record it.');
+        }
+        if ($code !== 200 && $code !== 404) {
+            return paypalUnavailable();
+        }
+        DB::run("UPDATE payments SET status = 'failed' WHERE id = ?", [$payment['id']]);
+    }
+    return null;
+}
+
 $router->post('/invoices/{id}/paypal-orders', function (Request $req) {
     $result = DB::transaction(function () use ($req) {
         $invoice = payableInvoice($req->id());
@@ -115,9 +135,11 @@ $router->post('/invoices/{id}/paypal-orders', function (Request $req) {
                     'cancel_url' => $returnUrl,
                 ]]],
             ]);
-            logApiCall('paypal', 'create_order', $invoice['invoice_no'], $code, $code === 201,
-                $code === 201 ? null : paypalErrorName($order));
-            if ($code !== 201) {
+            // 201 normally, but with payment_source PayPal answers 200 + PAYER_ACTION_REQUIRED
+            $created = in_array($code, [200, 201], true) && !empty($order['id']);
+            logApiCall('paypal', 'create_order', $invoice['invoice_no'], $code, $created,
+                $created ? null : paypalErrorName($order));
+            if (!$created) {
                 return paypalUnavailable();
             }
             DB::insert("INSERT INTO payments (invoice_id, received_by, method, amount, status, paypal_order_id)
@@ -279,9 +301,9 @@ $router->post('/invoices/{id}/items', function (Request $req) {
         if ($invoice['status'] !== 'unpaid') {
             throw ApiError::conflict('Only unpaid invoices can be changed.');
         }
-        if (DB::one("SELECT id FROM payments WHERE invoice_id = ? AND status = 'created' AND capture_attempted_at IS NOT NULL",
-            [$id])) {
-            throw ApiError::conflict('Resolve the PayPal capture before changing charges.');
+        $blocked = settleAttemptedPayPalOrders($id);
+        if ($blocked) {
+            return $blocked;
         }
         if ($price * $quantity + $invoice['total_amount'] > 99999999.99) {
             throw ApiError::validation(['unit_price' => 'The invoice total would be out of range.']);
@@ -295,7 +317,7 @@ $router->post('/invoices/{id}/items', function (Request $req) {
             WHERE id = ?', [$item, $id]);
         return $item;
     });
-    Response::created(['id' => $item]);
+    Response::created(['id' => billingResult($item)]);
 }, roles: ['cashier']);
 
 $router->get('/invoices/{id}/receipt', function (Request $req) {

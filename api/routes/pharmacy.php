@@ -126,8 +126,8 @@ $router->patch('/prescriptions/{id}/status', function (Request $req) {
     workspaceChoice($req, 'status', ['dispensed']);
     $id = $req->id();
     $userId = $req->user['id'];
-    return DB::transaction(function () use ($id, $userId) {
-        $prescription = DB::one('SELECT visit_id, status FROM prescriptions WHERE id = ? FOR UPDATE', [$id]);
+    return billingResult(DB::transaction(function () use ($id, $userId) {
+        $prescription =DB::one('SELECT visit_id, status FROM prescriptions WHERE id = ? FOR UPDATE', [$id]);
         if (!$prescription) {
             throw ApiError::notFound('Prescription not found.');
         }
@@ -141,9 +141,10 @@ $router->patch('/prescriptions/{id}/status', function (Request $req) {
         if (!$invoice || $invoice['status'] !== 'unpaid') {
             throw ApiError::conflict('This visit needs an unpaid invoice before dispensing.');
         }
-        if (DB::one("SELECT id FROM payments WHERE invoice_id = ? AND method = 'paypal' AND status = 'created' AND capture_attempted_at IS NOT NULL",
-            [$invoice['id']])) {
-            throw ApiError::conflict('This invoice has an open PayPal order.');
+        // old orders where a capture might have been sent get checked with PayPal first, see billing.php
+        $blocked = settleAttemptedPayPalOrders($invoice['id']);
+        if ($blocked) {
+            return $blocked;
         }
         // Adding medicine changes the total, so an open PayPal order (old amount) gets closed
         DB::run("UPDATE payments SET status = 'failed' WHERE invoice_id = ? AND status = 'created'", [$invoice['id']]);
@@ -201,5 +202,5 @@ $router->patch('/prescriptions/{id}/status', function (Request $req) {
             [$userId, $id]
         );
         return ['id' => $id];
-    });
+    }));
 }, roles: ['pharmacist']);

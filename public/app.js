@@ -80,7 +80,7 @@ const pages = {
  doctors:['Doctors','activity','Manage physicians, schedules, and consultation records.','Add doctor',[['Doctor','name'],['Department','department'],['Schedule','schedule'],['Availability','status']]],
  staff:['Staff','clock','Manage shifts, assignments, and attendance.',null,[['Staff member','name'],['Position','position'],['Shift','shift'],['Task','task'],['Task status','taskStatus'],['Attendance','status']]],
  pharmacy:['Pharmacy','pill','Review medicine batches, stock levels, and prescriptions.','Record delivery',[['Medicine','name'],['Batch','batch'],['Stock','stock'],['Expiry','expiry'],['Status','status']]],
- billing:['Billing','clipboard','Review invoices and take cash or PayPal Sandbox payments.',null,[['Invoice','number'],['Patient','patient'],['Total','amount'],['Payment method','method'],['Status','status']]],
+ billing:['Billing','clipboard','Review invoices and take cash or PayPal payments.',null,[['Invoice','number'],['Patient','patient'],['Total','amount'],['Payment method','method'],['Status','status']]],
  reports:['Reports & Alerts','bell','Review hospital activity and alerts.','Send emergency alert',[['Alert','title'],['Location','location'],['Priority','priority'],['Status','status']]]
 };
 const rolePages = {
@@ -206,7 +206,7 @@ function rowActions(page, row) {
    ['tasks','View tasks']]), ['availability','Set availability']],
   pharmacy:[['edit','Correct stock']],
   billing:[['invoice','View invoice'], ...(row.status === 'Paid' ? [['receipt','Receipt']] :
-   row.status === 'Unpaid' ? [['charge','Add charge'],['pay','Record cash'],['paypal','PayPal Sandbox']] : [])],
+   row.status === 'Unpaid' ? [['charge','Add charge'],['pay','Record cash'],['paypal','PayPal']] : [])],
   reports:[...(row.status === 'Pending' ? [['ack','Acknowledge']] : []),
    ...(row.status !== 'Resolved' && (role === 'Admin' || row.sentBy === String(user.id))
     ? [['acknowledgements','Acknowledgements'],['resolve','Resolve']] : [])]
@@ -529,13 +529,14 @@ async function handleAction(action,id,button) {
  case 'paypal': {
   const order = await api('/invoices/'+id+'/paypal-orders','POST');
   const url = order.approve_url ? new URL(order.approve_url) : null;
-  if (url && (url.protocol !== 'https:' || url.hostname !== 'www.sandbox.paypal.com')) {
-   throw new Error('PayPal Sandbox returned an invalid checkout address.');
+  // only open real PayPal pages, sandbox now or live later
+  if (url && (url.protocol !== 'https:' || !['www.sandbox.paypal.com','www.paypal.com'].includes(url.hostname))) {
+   throw new Error('PayPal returned an invalid checkout address.');
   }
-  showModal('PayPal Sandbox checkout',`<p class="mb-3">${esc(row.number)} · ${dollars.format(order.amount)}</p>
+  showModal('Pay with PayPal',`<p class="mb-3">${esc(row.number)} · ${dollars.format(order.amount)}</p>
    ${url && order.status !== 'APPROVED' && order.status !== 'COMPLETED'
-    ? `<a class="btn mb-3" href="${esc(url.href)}" target="_blank" rel="noopener noreferrer">Approve in PayPal Sandbox</a>` : ''}
-   <p class="mb-3">After approval, return here to capture the payment.</p>
+    ? `<a class="btn mb-3" href="${esc(url.href)}" target="_blank" rel="noopener noreferrer">Open PayPal checkout</a>` : ''}
+   <p class="mb-3">The patient logs in to PayPal and pays with their balance or card. Once they approve, BRIGID records the payment on its own. If it doesnt, select Capture payment.</p>
    <p id="form-error" role="alert" class="mb-3 text-sm" style="color:var(--error)"></p>
    <button class="btn primary" data-action="capture-paypal" data-id="${esc(order.order_id)}">Capture payment</button>`);
   break;
@@ -545,6 +546,12 @@ async function handleAction(action,id,button) {
  case 'confirm-dispense': await mutate('/prescriptions/'+id+'/status','PATCH',{status:'dispensed'},'Prescription dispensed.'); break;
  }
 }
+
+// paypal-return.html tells this tab the order was approved, so capture it without another click
+if ('BroadcastChannel' in window) new BroadcastChannel('brigid-paypal').onmessage = event => {
+ const button = document.querySelector('[data-action="capture-paypal"]');
+ if (modal.open && button && button.dataset.id === event.data?.orderId) button.click();
+};
 
 function displayError(error, target) {
  if (error.status === 401 && user) {
